@@ -42,9 +42,14 @@
             <v-row dense class="text-caption mt-2">
               <v-col cols="6" v-if="item?.subcategory"><strong>Subcategory:</strong> {{ item.subcategory }}</v-col>
               <v-col cols="6" v-if="item?.payment_method"><strong>Payment:</strong> {{ item.payment_method }}</v-col>
+            </v-row>
+            <v-row dense class="text-caption">
+              <v-col cols="6"><strong>Status:</strong> {{ item?.is_paid ? 'Paid' : 'Pending' }}</v-col>
+              <v-col cols="6"><strong>Date:</strong> {{ formatDate(item?.date) }}</v-col>
+            </v-row>
+            <v-row v-if="item?.installments || item?.tags" dense class="text-caption">
               <v-col cols="6" v-if="item?.installments"><strong>Installments:</strong> {{ item.installments }}</v-col>
               <v-col cols="6" v-if="item?.tags"><strong>Tags:</strong> {{ item.tags }}</v-col>
-              <v-col cols="6"><strong>Status:</strong> {{ item?.is_paid ? 'Paid' : 'Pending' }}</v-col>
             </v-row>
             <v-divider class="my-2"></v-divider>
             <div class="d-flex justify-end">
