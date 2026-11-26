@@ -20,7 +20,13 @@
         <v-window v-model="activeTab" class="app-content">
           <!-- TAB 1: DASHBOARD -->
           <v-window-item value="dashboard" class="content-window-item">
-            <Metrics :currency-code="currencyCode" :refresh-key="metricsRefreshKey" />
+            <Metrics
+              v-model:selected-month="selectedMonth"
+              :currency-code="currencyCode"
+              :metrics="dashboardMetrics"
+              :loading="dashboardLoading"
+              :error-message="dashboardError"
+            />
 
             <v-container fluid class="pa-4 pt-0">
               <!-- Header for Dashboard with Add Column Button -->
@@ -118,8 +124,9 @@ import Settings from './components/Settings.vue';
 import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
-import { ref, onMounted } from 'vue';
-import { GetTransactions, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode } from '../wailsjs/go/main/App';
+import { ref, onMounted, watch } from 'vue';
+import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode } from '../wailsjs/go/main/App';
+import { getMonthRange, startOfMonth } from './utils/month';
 
 const activeTab = ref('dashboard');
 const isModalOpen = ref(false);
@@ -128,6 +135,11 @@ const editingTransaction = ref(null);
 const currencyCode = ref('USD');
 const metricsRefreshKey = ref(0);
 const transactionsRefreshKey = ref(0);
+const selectedMonth = ref(startOfMonth(new Date()));
+const dashboardMetrics = ref({});
+const dashboardLoading = ref(false);
+const dashboardError = ref('');
+let dashboardRequestId = 0;
 
 const categories = ref([]);
 const transactionsByCategory = ref({});
@@ -166,21 +178,41 @@ async function inactivateTransaction(uuid) {
 }
 
 async function loadAllData() {
+  metricsRefreshKey.value += 1;
+  transactionsRefreshKey.value += 1;
+  await loadDashboard();
+}
+
+async function loadDashboard() {
+  const requestId = ++dashboardRequestId;
+  const { startDate, endDate } = getMonthRange(selectedMonth.value);
+  dashboardLoading.value = true;
+  dashboardError.value = '';
+  dashboardMetrics.value = {};
+  transactionsByCategory.value = {};
+
   try {
-    categories.value = await GetCategories() || [];
-    
-    // Fetch transactions for each category
-    const map = {};
-    for (const cat of categories.value) {
-      map[cat.name] = await GetTransactions({ category: cat.name }) || [];
+    const [loadedCategories, transactions, metrics] = await Promise.all([
+      GetCategories(),
+      GetTransactions({ start_date: startDate, end_date: endDate }),
+      GetFinancialMetrics(startDate, endDate),
+    ]);
+    if (requestId !== dashboardRequestId) return;
+
+    const map = Object.create(null);
+    for (const transaction of transactions || []) {
+      if (!Object.hasOwn(map, transaction.category)) map[transaction.category] = [];
+      map[transaction.category].push(transaction);
     }
+    categories.value = loadedCategories || [];
     transactionsByCategory.value = map;
-    metricsRefreshKey.value += 1;
-    transactionsRefreshKey.value += 1;
-    
-    console.log("Data reloaded from SQLite successfully.");
+    dashboardMetrics.value = metrics || {};
   } catch (err) {
-    console.error("Failed to load transactions", err);
+    if (requestId !== dashboardRequestId) return;
+    dashboardError.value = 'Could not load the dashboard for this period.';
+    console.error('Failed to load dashboard:', err);
+  } finally {
+    if (requestId === dashboardRequestId) dashboardLoading.value = false;
   }
 }
 
@@ -217,6 +249,8 @@ onMounted(() => {
   loadAllData();
   loadCurrency();
 });
+
+watch(selectedMonth, loadDashboard, { flush: 'sync' });
 
 // Called when modal finishes saving successfully
 function onTransactionSaved() {

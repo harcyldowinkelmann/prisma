@@ -66,30 +66,40 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
-import { GetFinancialMetrics } from '../../wailsjs/go/main/App';
+import { computed } from 'vue';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { startOfMonth } from '../utils/month';
 
 const props = defineProps({
   currencyCode: {
     type: String,
     default: 'USD',
   },
-  refreshKey: {
-    type: Number,
-    default: 0,
+  selectedMonth: {
+    type: Date,
+    required: true,
+  },
+  metrics: {
+    type: Object,
+    default: () => ({}),
+  },
+  loading: {
+    type: Boolean,
+    default: false,
+  },
+  errorMessage: {
+    type: String,
+    default: '',
   },
 });
 
-const selectedMonth = ref(startOfMonth(new Date()));
-const loading = ref(false);
-const errorMessage = ref('');
-const metrics = ref(emptyMetrics());
+const emit = defineEmits(['update:selectedMonth']);
+const metrics = computed(() => ({ ...emptyMetrics(), ...props.metrics }));
 
 const periodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
   month: 'long',
   year: 'numeric',
-}).format(selectedMonth.value));
+}).format(props.selectedMonth));
 
 const metricCards = computed(() => [
   {
@@ -139,60 +149,19 @@ function emptyMetrics() {
   };
 }
 
-function startOfMonth(date) {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
-}
-
-function formatDate(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function getPeriodRange() {
-  const start = startOfMonth(selectedMonth.value);
-  const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
-  return {
-    startDate: formatDate(start),
-    endDate: formatDate(end),
-  };
-}
-
 function formatMoney(valueCents) {
   return formatCurrencyFromCents(valueCents, props.currencyCode);
 }
 
-async function loadMetrics() {
-  const { startDate, endDate } = getPeriodRange();
-  loading.value = true;
-  errorMessage.value = '';
-
-  try {
-    metrics.value = await GetFinancialMetrics(startDate, endDate) || emptyMetrics();
-  } catch (error) {
-    console.error('Failed to load financial metrics:', error);
-    metrics.value = emptyMetrics();
-    errorMessage.value = 'Could not load the financial metrics for this period.';
-  } finally {
-    loading.value = false;
-  }
-}
-
 function changeMonth(offset) {
-  selectedMonth.value = new Date(
-    selectedMonth.value.getFullYear(),
-    selectedMonth.value.getMonth() + offset,
+  emit('update:selectedMonth', new Date(
+    props.selectedMonth.getFullYear(),
+    props.selectedMonth.getMonth() + offset,
     1,
-  );
-  loadMetrics();
+  ));
 }
 
 function goToCurrentMonth() {
-  selectedMonth.value = startOfMonth(new Date());
-  loadMetrics();
+  emit('update:selectedMonth', startOfMonth(new Date()));
 }
-
-onMounted(loadMetrics);
-watch(() => props.refreshKey, loadMetrics);
 </script>

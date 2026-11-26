@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { centsToDecimalString, formatCurrencyFromCents } from '../src/utils/currency.js';
+import './dashboard-tests.js';
 
 assert.equal(centsToDecimalString(1), '0.01');
 assert.equal(centsToDecimalString(10), '0.10');
