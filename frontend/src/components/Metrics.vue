@@ -61,19 +61,6 @@
         </v-col>
       </v-row>
 
-      <div v-if="categoryMetrics.length" class="mt-4">
-        <div class="text-caption text-medium-emphasis mb-2">Category Breakdown</div>
-        <div class="d-flex overflow-x-auto ga-2 pb-1">
-          <v-chip
-            v-for="category in categoryMetrics"
-            :key="category.name"
-            :color="category.type === 1 ? 'success' : 'warning'"
-            variant="tonal"
-          >
-            {{ category.name }}: {{ formatMoney(category.total_amount_cents) }}
-          </v-chip>
-        </div>
-      </div>
     </v-sheet>
   </v-container>
 </template>
@@ -103,10 +90,6 @@ const periodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
   month: 'long',
   year: 'numeric',
 }).format(selectedMonth.value));
-
-const categoryMetrics = computed(() => (
-  metrics.value.categories || []
-).filter(category => Number(category.total_amount_cents) !== 0));
 
 const metricCards = computed(() => [
   {
