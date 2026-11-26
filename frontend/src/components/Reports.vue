@@ -1,10 +1,11 @@
 <template>
-  <v-container fluid class="pa-4">
+  <v-container fluid class="reports-view">
     <v-card rounded="lg" class="report-dashboard">
-      <v-card-title class="d-flex flex-wrap align-center justify-space-between ga-3 pa-5">
+      <section class="report-overview" aria-label="Spending overview">
+      <v-card-title class="report-header d-flex flex-wrap align-center justify-space-between ga-3">
         <div>
           <div class="text-h5 font-weight-bold">Spending Overview</div>
-          <div class="text-body-2 text-medium-emphasis">
+          <div class="overview-description text-body-2 text-medium-emphasis">
             Understand how much you spent and which expenses had the greatest impact.
           </div>
         </div>
@@ -39,10 +40,10 @@
 
       <v-divider></v-divider>
 
-      <v-card-text class="pa-5">
-        <v-sheet color="grey-lighten-4" rounded="lg" class="period-filter pa-3">
-          <v-row dense align="center">
-            <v-col cols="12" sm="5" md="3">
+      <v-card-text class="overview-content">
+        <v-sheet color="grey-lighten-4" rounded="lg" class="period-filter">
+          <v-row dense align="center" class="period-fields">
+            <v-col>
               <v-text-field
                 v-model="startDate"
                 label="From"
@@ -53,7 +54,7 @@
                 hide-details
               ></v-text-field>
             </v-col>
-            <v-col cols="12" sm="5" md="3">
+            <v-col>
               <v-text-field
                 v-model="endDate"
                 label="To"
@@ -64,7 +65,7 @@
                 hide-details
               ></v-text-field>
             </v-col>
-            <v-col cols="12" sm="2" md="2">
+            <v-col>
               <v-btn color="primary" block height="40" :disabled="!hasValidRange" @click="loadReport">
                 Apply Period
               </v-btn>
@@ -72,44 +73,42 @@
           </v-row>
         </v-sheet>
 
-        <v-progress-linear v-if="loading" indeterminate color="primary" class="mt-4"></v-progress-linear>
-        <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact" class="mt-4">
+        <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
+        <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact">
           {{ errorMessage }}
         </v-alert>
 
-        <v-row dense class="mt-4">
-          <v-col v-for="summary in summaryCards" :key="summary.title" cols="12" sm="6" md="3">
-            <v-card :color="summary.color" variant="tonal" class="summary-card pa-4 fill-height">
+        <div class="summary-grid">
+          <div v-for="summary in summaryCards" :key="summary.title">
+            <v-card :color="summary.color" variant="tonal" class="summary-card fill-height">
               <div class="d-flex align-start justify-space-between">
                 <div>
                   <div class="text-caption text-uppercase font-weight-medium">{{ summary.title }}</div>
-                  <div class="text-h5 font-weight-bold mt-1">{{ summary.value }}</div>
-                  <div class="text-caption text-medium-emphasis mt-1">{{ summary.caption }}</div>
+                  <div class="summary-value font-weight-bold">{{ summary.value }}</div>
+                  <div class="summary-caption text-caption text-medium-emphasis">{{ summary.caption }}</div>
                 </div>
-                <v-avatar :color="summary.color" variant="tonal" size="42">
+                <v-avatar class="summary-icon" :color="summary.color" variant="tonal" size="36">
                   <v-icon :icon="summary.icon"></v-icon>
                 </v-avatar>
               </div>
             </v-card>
-          </v-col>
-        </v-row>
+          </div>
+        </div>
 
         <v-alert
           v-if="!loading && report.transaction_count === 0"
           type="info"
           variant="tonal"
-          class="mt-4"
         >
           No active expenses were found in this period.
         </v-alert>
 
-        <v-row v-else class="mt-1" align="stretch">
-          <v-col cols="12" lg="8">
-            <v-card variant="outlined" rounded="lg" class="chart-card fill-height">
-              <v-card-title class="d-flex flex-wrap align-center justify-space-between ga-2 px-4 pt-4">
+        <div v-else class="report-charts">
+            <v-card variant="outlined" rounded="lg" class="chart-card distribution-card">
+              <v-card-title class="panel-heading d-flex flex-wrap align-center justify-space-between ga-2">
                 <div>
                   <div class="text-h6 font-weight-bold">Spending Distribution</div>
-                  <div class="text-caption text-medium-emphasis">
+                  <div class="panel-description text-caption text-medium-emphasis">
                     Ranked from the largest expense to the smallest.
                   </div>
                 </div>
@@ -118,14 +117,14 @@
                 </v-chip>
               </v-card-title>
 
-              <v-tabs v-model="selectedDimension" density="compact" class="px-2 mt-2" show-arrows>
+              <v-tabs v-model="selectedDimension" density="compact" class="distribution-tabs" show-arrows>
                 <v-tab v-for="dimension in dimensions" :key="dimension.value" :value="dimension.value">
                   {{ dimension.title }}
                 </v-tab>
               </v-tabs>
               <v-divider></v-divider>
 
-              <v-card-text class="pa-4">
+              <v-card-text class="distribution-content">
                 <v-alert
                   v-if="selectedDimension === 'by_tag'"
                   type="info"
@@ -164,19 +163,17 @@
                 </div>
               </v-card-text>
             </v-card>
-          </v-col>
-
-          <v-col cols="12" lg="4" class="d-flex flex-column ga-4">
-            <v-card variant="outlined" rounded="lg" class="chart-card">
-              <v-card-title class="px-4 pt-4">
+          <div class="report-sidebar">
+            <v-card variant="outlined" rounded="lg" class="chart-card payment-card">
+              <v-card-title class="panel-heading">
                 <div class="text-h6 font-weight-bold">Payment Status</div>
-                <div class="text-caption text-medium-emphasis">Paid versus pending expenses.</div>
+                <div class="panel-description text-caption text-medium-emphasis">Paid versus pending expenses.</div>
               </v-card-title>
-              <v-card-text class="pa-4">
+              <v-card-text class="payment-content">
                 <div class="payment-chart-layout">
                   <div class="donut-chart" :style="donutStyle" role="img" :aria-label="paymentChartLabel">
                     <div class="donut-center">
-                      <div class="text-h5 font-weight-bold">{{ formatPercentage(paidPercentage) }}</div>
+                      <div class="donut-value font-weight-bold">{{ formatPercentage(paidPercentage) }}</div>
                       <div class="text-caption text-medium-emphasis">Paid</div>
                     </div>
                   </div>
@@ -201,24 +198,31 @@
               </v-card-text>
             </v-card>
 
-            <v-card variant="outlined" rounded="lg" class="insights-card flex-grow-1">
-              <v-card-title class="px-4 pt-4">
+            <v-card variant="outlined" rounded="lg" class="insights-card">
+              <v-card-title class="panel-heading">
                 <div class="text-h6 font-weight-bold">Key Insights</div>
               </v-card-title>
-              <v-list density="compact" bg-color="transparent" class="px-2 pb-3">
-                <v-list-item
+              <ul class="insight-list">
+                <li
                   v-for="insight in insightItems"
                   :key="insight.title"
-                  :prepend-icon="insight.icon"
-                  :title="insight.title"
-                  :subtitle="insight.value"
-                ></v-list-item>
-              </v-list>
+                  class="insight-item"
+                >
+                  <v-icon :icon="insight.icon" size="20" color="grey" aria-hidden="true"></v-icon>
+                  <div>
+                    <div class="insight-title">{{ insight.title }}</div>
+                    <div class="insight-value text-medium-emphasis">{{ insight.value }}</div>
+                  </div>
+                </li>
+              </ul>
             </v-card>
-          </v-col>
-        </v-row>
+          </div>
+        </div>
+      </v-card-text>
+      </section>
 
-        <v-card v-if="report.transaction_count > 0" variant="outlined" rounded="lg" class="mt-4">
+      <div v-if="report.transaction_count > 0" class="report-details">
+        <v-card variant="outlined" rounded="lg">
           <v-card-title class="d-flex flex-wrap align-center justify-space-between ga-2 px-4 pt-4">
             <div>
               <div class="text-h6 font-weight-bold">Detailed Breakdown</div>
@@ -262,7 +266,7 @@
             </v-table>
           </div>
         </v-card>
-      </v-card-text>
+      </div>
     </v-card>
   </v-container>
 </template>
@@ -486,9 +490,42 @@ watch(() => props.refreshKey, loadReport);
 </script>
 
 <style scoped>
+.reports-view {
+  --report-spacing: clamp(6px, 1.4vh, 16px);
+  height: 100%;
+  padding: var(--report-spacing);
+  container: reports / size;
+}
+
 .report-dashboard {
   background: linear-gradient(180deg, rgba(245, 249, 255, 0.7) 0, #fff 260px);
   color: #212121;
+}
+
+.report-overview {
+  height: 100cqh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.report-header {
+  flex: 0 0 auto;
+  padding: var(--report-spacing);
+  white-space: normal;
+}
+
+.overview-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  gap: var(--report-spacing);
+  padding: var(--report-spacing);
+}
+
+.overview-content > :not(.report-charts) {
+  flex: 0 0 auto;
 }
 
 .report-dashboard .text-medium-emphasis {
@@ -497,11 +534,36 @@ watch(() => props.refreshKey, loadReport);
 
 .period-filter {
   border: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 8px;
+}
+
+.period-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(130px, 0.65fr);
+  max-width: 1000px;
+}
+
+.period-fields > .v-col {
+  min-width: 0;
+  max-width: none;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .summary-card {
-  min-height: 128px;
+  padding: 12px;
   transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.summary-value {
+  font-size: clamp(16px, 2vw, 24px);
+  line-height: 1.3;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
 }
 
 .summary-card:hover {
@@ -512,13 +574,54 @@ watch(() => props.refreshKey, loadReport);
 .chart-card,
 .insights-card {
   background-color: rgba(255, 255, 255, 0.88);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.report-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+  gap: var(--report-spacing);
+}
+
+.report-sidebar {
+  display: grid;
+  grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  gap: var(--report-spacing);
+}
+
+.panel-heading {
+  padding: 10px 12px 6px;
+  flex: 0 0 auto;
+  white-space: normal;
+}
+
+.panel-heading .text-h6 {
+  font-size: 18px !important;
+  line-height: 1.3;
+}
+
+.distribution-tabs {
+  flex: 0 0 auto;
+}
+
+.distribution-content {
+  padding: 12px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .bar-chart {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  min-height: 280px;
+  gap: 12px;
 }
 
 .bar-chart-row {
@@ -544,13 +647,21 @@ watch(() => props.refreshKey, loadReport);
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 28px;
+  height: 100%;
+  min-height: 0;
+  gap: 12px;
+  container-type: size;
+}
+
+.payment-content {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 6px 12px 12px;
 }
 
 .donut-chart {
-  width: 172px;
-  height: 172px;
+  width: min(160px, 44cqw, 100cqh);
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -559,8 +670,8 @@ watch(() => props.refreshKey, loadReport);
 }
 
 .donut-center {
-  width: 112px;
-  height: 112px;
+  width: 68%;
+  height: 68%;
   display: grid;
   place-content: center;
   text-align: center;
@@ -568,11 +679,53 @@ watch(() => props.refreshKey, loadReport);
   border-radius: 50%;
 }
 
+.donut-value {
+  font-size: clamp(13px, 5cqw, 24px);
+}
+
 .payment-legend {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  min-width: 120px;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.insight-list {
+  list-style: none;
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 4px;
+  padding: 2px 12px 10px;
+}
+
+.insight-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.insight-item > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.insight-title {
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.insight-value {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.report-details {
+  padding: 0 var(--report-spacing) var(--report-spacing);
 }
 
 .legend-row {
@@ -603,5 +756,197 @@ watch(() => props.refreshKey, loadReport);
 .share-value {
   min-width: 45px;
   text-align: right;
+}
+
+@container reports (max-height: 650px) {
+  .overview-description,
+  .panel-description,
+  .summary-caption,
+  .summary-icon {
+    display: none;
+  }
+
+  .report-header,
+  .overview-content {
+    padding: 8px;
+  }
+
+  .overview-content,
+  .report-charts,
+  .report-sidebar {
+    gap: 8px;
+  }
+
+  .summary-card {
+    padding: 8px 10px;
+  }
+
+  .summary-value {
+    margin-block: 2px 0;
+  }
+
+  .panel-heading {
+    padding: 8px 10px 4px;
+  }
+}
+
+@container reports (max-width: 900px) {
+  .report-charts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
+
+  .report-sidebar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .overview-description,
+  .panel-description,
+  .summary-icon {
+    display: none;
+  }
+}
+
+@container reports (max-width: 600px) {
+  .report-header {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px !important;
+  }
+
+  .report-header .text-h5 {
+    font-size: 16px !important;
+    line-height: 1.2;
+  }
+
+  .report-header .v-btn--icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .report-header .v-btn:not(.v-btn--icon) {
+    padding-inline: 6px;
+    font-size: 10px;
+  }
+
+  .report-charts {
+    grid-template-rows: minmax(90px, 0.8fr) minmax(0, 1.2fr);
+  }
+
+  .period-filter {
+    padding: 4px;
+  }
+
+  .period-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .period-fields > :last-child {
+    grid-column: 1 / -1;
+  }
+
+  .summary-grid {
+    gap: 4px;
+  }
+
+  .summary-card {
+    padding: 6px;
+  }
+
+  .summary-card .text-caption {
+    font-size: 10px !important;
+    line-height: 1.2;
+  }
+
+  .summary-value {
+    font-size: 14px;
+  }
+
+  .summary-caption {
+    display: none;
+  }
+
+  .panel-heading {
+    padding: 6px 8px 4px;
+  }
+
+  .panel-heading .text-h6 {
+    font-size: 14px !important;
+  }
+
+  .distribution-content {
+    padding: 8px;
+  }
+
+  .payment-content {
+    padding: 4px 6px 6px;
+  }
+
+  .payment-chart-layout {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .donut-chart {
+    width: min(100px, 70cqw, calc(100cqh - 44px));
+  }
+
+  .donut-value {
+    font-size: 11px;
+  }
+
+  .payment-legend {
+    flex-direction: row;
+    gap: 8px;
+    font-size: 11px;
+  }
+
+  .legend-row {
+    gap: 4px;
+  }
+
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+  }
+
+  .insight-list {
+    padding: 0 8px 6px;
+    gap: 2px;
+  }
+
+  .insight-item {
+    gap: 4px;
+  }
+
+  .insight-title,
+  .insight-value {
+    font-size: 11px;
+  }
+}
+
+@container reports (min-width: 901px) and (max-height: 500px) {
+  .report-charts {
+    grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 1fr));
+  }
+
+  .report-sidebar {
+    display: contents;
+  }
+
+  .payment-chart-layout {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .donut-chart {
+    width: min(120px, 60cqw, calc(100cqh - 44px));
+  }
+
+  .payment-legend {
+    flex-direction: row;
+    gap: 12px;
+  }
 }
 </style>

@@ -63,7 +63,7 @@
           </v-window-item>
 
           <!-- TAB 2: METRICS & REPORTS -->
-          <v-window-item value="metrics" class="content-window-item">
+          <v-window-item value="metrics" class="content-window-item reports-window-item">
             <Reports class="full-page-view" :currency-code="currencyCode" :refresh-key="metricsRefreshKey" />
           </v-window-item>
 
@@ -289,6 +289,10 @@ function onTransactionSaved() {
 
   .content-window-item {
     min-height: 100%;
+  }
+
+  .reports-window-item {
+    height: 100%;
   }
 
   .full-page-view {
