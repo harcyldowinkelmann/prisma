@@ -84,6 +84,7 @@
           <!-- TAB 4: PLANNING -->
           <v-window-item value="planning" class="content-window-item">
             <Planning
+              :key="planningRestoreVersion"
               class="full-page-view"
               :currency-code="currencyCode"
               :refresh-key="transactionsRefreshKey"
@@ -135,6 +136,7 @@ const editingTransaction = ref(null);
 const currencyCode = ref('USD');
 const metricsRefreshKey = ref(0);
 const transactionsRefreshKey = ref(0);
+const planningRestoreVersion = ref(0);
 const selectedMonth = ref(startOfMonth(new Date()));
 const dashboardMetrics = ref({});
 const dashboardLoading = ref(false);
@@ -243,6 +245,7 @@ function onCurrencyChanged(newCurrencyCode) {
 async function onDataRestored() {
   await loadCurrency();
   await loadAllData();
+  planningRestoreVersion.value += 1;
 }
 
 onMounted(() => {

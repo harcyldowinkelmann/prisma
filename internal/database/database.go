@@ -652,32 +652,37 @@ func (r *Repository) UpdateTransaction(t models.Transaction) error {
 	}
 	query := `
 		UPDATE transactions
-		SET description = ?,
-		    amount_cents = ?,
-		    date = ?,
-		    category = ?,
-		    subcategory = ?,
-		    payment_method = ?,
-		    installments = ?,
-		    tags = ?,
-		    is_paid = ?,
-		    reconciled = 0,
+		SET description = :description,
+		    amount_cents = :amount_cents,
+		    date = :date,
+		    category = :category,
+		    subcategory = :subcategory,
+		    payment_method = :payment_method,
+		    installments = :installments,
+		    tags = :tags,
+		    is_paid = :is_paid,
+		    reconciled = CASE
+		        WHEN is_paid = :is_paid AND amount_cents = :amount_cents AND date = :date
+		         AND (category = :category OR
+		              (SELECT type FROM categories WHERE name = transactions.category) =
+		              (SELECT type FROM categories WHERE name = :category))
+		        THEN reconciled ELSE 0 END,
 		    notified_at = ''
-		WHERE uuid = ? AND active = 1;
+		WHERE uuid = :uuid AND active = 1;
 	`
 
 	result, err := r.db.Exec(
 		query,
-		t.Description,
-		t.AmountCents,
-		t.Date,
-		t.Category,
-		t.Subcategory,
-		t.PaymentMethod,
-		t.Installments,
-		t.Tags,
-		t.IsPaid,
-		t.UUID,
+		sql.Named("description", t.Description),
+		sql.Named("amount_cents", t.AmountCents),
+		sql.Named("date", t.Date),
+		sql.Named("category", t.Category),
+		sql.Named("subcategory", t.Subcategory),
+		sql.Named("payment_method", t.PaymentMethod),
+		sql.Named("installments", t.Installments),
+		sql.Named("tags", t.Tags),
+		sql.Named("is_paid", t.IsPaid),
+		sql.Named("uuid", t.UUID),
 	)
 	if err != nil {
 		return fmt.Errorf("error updating transaction: %w", err)
@@ -842,6 +847,7 @@ func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]model
 // PrepareStatementPreview identifies previously imported rows and unique matches.
 func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (models.StatementPreview, error) {
 	preview := models.StatementPreview{Rows: make([]models.StatementEntry, 0, len(entries)), Errors: []models.StatementRowError{}}
+	selectedMatches := make(map[string]bool)
 	for _, entry := range entries {
 		var duplicateCount int
 		if err := r.db.QueryRow(
@@ -895,7 +901,12 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 		if len(matches) == 1 {
 			entry.MatchedTransactionID = matches[0].id
 			entry.MatchedDescription = matches[0].description
-			entry.Action = "reconcile"
+			if selectedMatches[entry.MatchedTransactionID] {
+				entry.Action = "skip"
+			} else {
+				entry.Action = "reconcile"
+				selectedMatches[entry.MatchedTransactionID] = true
+			}
 		} else {
 			entry.Action = "import"
 		}
@@ -975,6 +986,7 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 		}
 	}
 
+	reconciledRows := make(map[uuid.UUID]int)
 	for _, entry := range entries {
 		if entry.Type != 1 && entry.Type != -1 {
 			return result, fmt.Errorf("statement row %d has an invalid transaction type", entry.RowNumber)
@@ -1007,8 +1019,12 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 
 		switch entry.Action {
 		case "reconcile":
-			if _, err := uuid.Parse(entry.MatchedTransactionID); err != nil {
+			matchedID, err := uuid.Parse(entry.MatchedTransactionID)
+			if err != nil {
 				return result, fmt.Errorf("statement row %d has an invalid matched transaction", entry.RowNumber)
+			}
+			if rowNumber, exists := reconciledRows[matchedID]; exists {
+				return result, fmt.Errorf("statement rows %d and %d cannot reconcile the same transaction", rowNumber, entry.RowNumber)
 			}
 			updateResult, err := tx.Exec(`
 				UPDATE transactions
@@ -1027,6 +1043,7 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 			if err != nil || rowsAffected != 1 {
 				return result, fmt.Errorf("the match for statement row %d is no longer available", entry.RowNumber)
 			}
+			reconciledRows[matchedID] = entry.RowNumber
 			result.ReconciledCount++
 		case "import":
 			category := options.ExpenseCategory

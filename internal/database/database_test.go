@@ -671,6 +671,14 @@ func TestStatementImportReconcilesMatchesImportsRowsAndPreventsDuplicates(t *tes
 	if imported.Description != "SALARY" || imported.Category != "Incomes" || !imported.IsPaid || !imported.Reconciled {
 		t.Fatalf("unexpected imported transaction: %#v", imported)
 	}
+	existing.Description = "Rent with an updated description"
+	if err := repo.UpdateTransaction(existing); err != nil {
+		t.Fatalf("edit reconciled transaction description: %v", err)
+	}
+	existing, err = repo.GetTransactionByID(existingID.String())
+	if err != nil || !existing.Reconciled {
+		t.Fatalf("expected transaction to stay reconciled after editing: %#v, %v", existing, err)
+	}
 
 	duplicatePreview, err := repo.PrepareStatementPreview(entries)
 	if err != nil {
@@ -687,6 +695,59 @@ func TestStatementImportReconcilesMatchesImportsRowsAndPreventsDuplicates(t *tes
 	}
 	if duplicateResult.SkippedCount != 2 || duplicateResult.ImportedCount != 0 || duplicateResult.ReconciledCount != 0 {
 		t.Fatalf("unexpected duplicate import result: %#v", duplicateResult)
+	}
+}
+
+func TestStatementRowsCannotReconcileTheSameTransaction(t *testing.T) {
+	repo := newTestRepository(t)
+	existingID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: existingID, Description: "Recorded payment", AmountCents: 1000,
+		Date: "2026-08-27", Category: "Fixed Expenses", Active: true,
+	})
+	parsed, err := statement.Parse(
+		"Date;Description;Amount\n2026-08-27;BANK PAYMENT;-10\n2026-08-27;BANK PAYMENT;-10\n",
+		models.StatementParseOptions{
+			Delimiter: "semicolon", HasHeader: true, DateColumn: 0, DescriptionColumn: 1,
+			AmountMode: "signed", AmountColumn: 2, DateFormat: "yyyy-mm-dd", DecimalSeparator: "comma",
+		},
+	)
+	if err != nil || len(parsed.Rows) != 2 || len(parsed.Errors) != 0 {
+		t.Fatalf("parse repeated payments: %#v, %v", parsed, err)
+	}
+	preview, err := repo.PrepareStatementPreview(parsed.Rows)
+	if err != nil {
+		t.Fatalf("prepare repeated payments: %v", err)
+	}
+	first, second := preview.Rows[0], preview.Rows[1]
+	if first.Action != "reconcile" || first.MatchedTransactionID != existingID.String() ||
+		second.Action != "skip" || second.MatchedTransactionID != existingID.String() || second.Duplicate {
+		t.Fatalf("expected one reconciliation suggestion and one conflicting match: %#v", preview.Rows)
+	}
+
+	second.Action = "reconcile"
+	if _, err := repo.ImportStatementRows([]models.StatementEntry{first, second}, models.StatementImportOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "statement rows 2 and 3 cannot reconcile the same transaction") {
+		t.Fatalf("expected error identifying both conflicting rows, got %v", err)
+	}
+	stored, err := repo.GetTransactionByID(existingID.String())
+	if err != nil || stored.Reconciled || stored.IsPaid {
+		t.Fatalf("expected rejected import to leave the transaction unchanged: %#v, %v", stored, err)
+	}
+	result, err := repo.ImportStatementRows(preview.Rows, models.StatementImportOptions{})
+	if err != nil || result.ReconciledCount != 1 || result.ImportedCount != 0 || result.SkippedCount != 1 {
+		t.Fatalf("expected the default actions to reconcile once and skip the conflict: %#v, %v", result, err)
+	}
+
+	// An identical payment can still be explicitly imported as a separate transaction.
+	preview.Rows[1].Action = "import"
+	result, err = repo.ImportStatementRows(preview.Rows, models.StatementImportOptions{ExpenseCategory: "Fixed Expenses"})
+	if err != nil || result.ReconciledCount != 0 || result.ImportedCount != 1 || result.SkippedCount != 1 {
+		t.Fatalf("expected one explicit import and the processed row skipped: %#v, %v", result, err)
+	}
+	result, err = repo.ImportStatementRows(preview.Rows, models.StatementImportOptions{ExpenseCategory: "Fixed Expenses"})
+	if err != nil || result.SkippedCount != 2 || result.ReconciledCount != 0 || result.ImportedCount != 0 {
+		t.Fatalf("expected both processed rows to be skipped on retry: %#v, %v", result, err)
 	}
 }
 
@@ -810,6 +871,47 @@ func TestUpdateArchiveAndRestoreTransaction(t *testing.T) {
 	}
 	if err := repo.RestoreTransaction(transactionID.String()); err == nil {
 		t.Fatal("expected restoring an active transaction to fail")
+	}
+}
+
+func TestUpdateTransactionReconciliationDependsOnFinancialDetails(t *testing.T) {
+	repo := newTestRepository(t)
+	tests := []struct {
+		name       string
+		update     func(*models.Transaction)
+		reconciled bool
+	}{
+		{"descriptive fields", func(tx *models.Transaction) {
+			tx.Description = "Updated description"
+			tx.Subcategory = "Updated subcategory"
+			tx.PaymentMethod = "Updated payment method"
+			tx.Tags = "updated tags"
+		}, true},
+		{"category of the same type", func(tx *models.Transaction) { tx.Category = "Variable Expenses" }, true},
+		{"category of a different type", func(tx *models.Transaction) { tx.Category = "Incomes" }, false},
+		{"date", func(tx *models.Transaction) { tx.Date = "2026-08-11" }, false},
+		{"amount", func(tx *models.Transaction) { tx.AmountCents++ }, false},
+		{"payment marked pending", func(tx *models.Transaction) { tx.IsPaid = false }, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			transaction := models.Transaction{
+				UUID: uuid.New(), Description: "Expense", AmountCents: 5000,
+				Date: "2026-08-10", Category: "Fixed Expenses", Active: true, IsPaid: true,
+			}
+			saveTestTransaction(t, repo, transaction)
+			if err := repo.SetTransactionReconciled(transaction.UUID.String(), true); err != nil {
+				t.Fatalf("reconcile transaction: %v", err)
+			}
+			test.update(&transaction)
+			if err := repo.UpdateTransaction(transaction); err != nil {
+				t.Fatalf("update reconciled transaction: %v", err)
+			}
+			stored, err := repo.GetTransactionByID(transaction.UUID.String())
+			if err != nil || stored.Reconciled != test.reconciled || stored.IsPaid != transaction.IsPaid {
+				t.Fatalf("expected reconciled=%t, paid=%t: %#v, %v", test.reconciled, transaction.IsPaid, stored, err)
+			}
+		})
 	}
 }
 

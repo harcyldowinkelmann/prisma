@@ -193,7 +193,12 @@
                   <td>
                     <span v-if="row.duplicate">Already imported</span>
                     <span v-else-if="row.matched_reconciled">Already reconciled: {{ row.matched_description }}</span>
-                    <span v-else-if="row.matched_transaction_id">{{ row.matched_description }}</span>
+                    <span v-else-if="row.matched_transaction_id">
+                      {{ row.matched_description }}
+                      <span v-if="conflictingRowNumber(row) !== undefined" class="text-medium-emphasis">
+                        (selected for row {{ conflictingRowNumber(row) }})
+                      </span>
+                    </span>
                     <span v-else class="text-medium-emphasis">No unique match</span>
                   </td>
                   <td>
@@ -308,6 +313,10 @@ const columnItems = computed(() => inspection.value.headers.map((header, index) 
 const optionalColumnItems = computed(() => [{ title: 'Not used', value: -1 }, ...columnItems.value]);
 const actionableCount = computed(() => preview.value.rows.filter(row => row.action !== 'skip').length);
 const duplicateCount = computed(() => preview.value.rows.filter(row => row.duplicate).length);
+const reconciliationSelections = computed(() => new Map(
+  preview.value.rows.filter(row => row.action === 'reconcile')
+    .map(row => [row.matched_transaction_id, row.row_number]),
+));
 const importsIncome = computed(() => preview.value.rows.some(row => row.action === 'import' && row.type === 1));
 const importsExpenses = computed(() => preview.value.rows.some(row => row.action === 'import' && row.type === -1));
 
@@ -393,10 +402,15 @@ async function importStatement() {
   }
 }
 
+function conflictingRowNumber(row) {
+  const selectedRow = reconciliationSelections.value.get(row.matched_transaction_id);
+  return selectedRow === row.row_number ? undefined : selectedRow;
+}
+
 function actionOptions(row) {
   if (row.duplicate) return [{ title: 'Skip duplicate', value: 'skip' }];
   const options = [];
-  if (row.matched_transaction_id && !row.matched_reconciled) {
+  if (row.matched_transaction_id && !row.matched_reconciled && conflictingRowNumber(row) === undefined) {
     options.push({ title: 'Reconcile existing', value: 'reconcile' });
   }
   options.push({ title: 'Import as new', value: 'import' });

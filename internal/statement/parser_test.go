@@ -58,7 +58,7 @@ func TestParseSignedAmountsUsesExactCentsAndStableOccurrences(t *testing.T) {
 }
 
 func TestParseDebitAndCreditColumnsReportsInvalidRows(t *testing.T) {
-	content := "Date,Description,Debit,Credit\n08/27/2026,Rent,100.00,\n08/28/2026,Refund,,25.50\ninvalid,Broken,1.00,2.00\n"
+	content := "Date,Description,Debit,Credit\n08/27/2026,Rent,100,\n08/28/2026,Refund,,25.50\ninvalid,Broken,1.00,2.00\n"
 	options := models.StatementParseOptions{
 		Delimiter: "comma", HasHeader: true, DateColumn: 0, DescriptionColumn: 1,
 		AmountMode: "debit_credit", DebitColumn: 2, CreditColumn: 3,
@@ -79,5 +79,37 @@ func TestParseDebitAndCreditColumnsReportsInvalidRows(t *testing.T) {
 	}
 	if preview.Errors[0].RowNumber != 4 {
 		t.Fatalf("expected error on CSV row 4, got %#v", preview.Errors[0])
+	}
+}
+
+func TestParseWholeAmountsWithExplicitDecimalSeparator(t *testing.T) {
+	tests := []struct {
+		separator string
+		grouped   string
+		invalid   string
+	}{
+		{separator: "dot", grouped: "1,234", invalid: "1,23"},
+		{separator: "comma", grouped: "1.234", invalid: "1.23"},
+	}
+	for _, test := range tests {
+		t.Run(test.separator, func(t *testing.T) {
+			content := "Date;Description;Amount\n2026-08-27;Income;10\n2026-08-27;Expense;-20\n" +
+				"2026-08-27;Grouped;" + test.grouped + "\n2026-08-27;Invalid;" + test.invalid + "\n"
+			preview, err := Parse(content, models.StatementParseOptions{
+				Delimiter: "semicolon", HasHeader: true, DateColumn: 0, DescriptionColumn: 1,
+				AmountMode: "signed", AmountColumn: 2, DateFormat: "yyyy-mm-dd", DecimalSeparator: test.separator,
+			})
+			if err != nil {
+				t.Fatalf("parse whole amounts: %v", err)
+			}
+			if len(preview.Rows) != 3 || len(preview.Errors) != 1 || preview.Errors[0].RowNumber != 5 {
+				t.Fatalf("unexpected statement preview: %#v", preview)
+			}
+			if preview.Rows[0].AmountCents != 1000 || preview.Rows[0].Type != 1 ||
+				preview.Rows[1].AmountCents != 2000 || preview.Rows[1].Type != -1 ||
+				preview.Rows[2].AmountCents != 123400 {
+				t.Fatalf("unexpected parsed whole amounts: %#v", preview.Rows)
+			}
+		})
 	}
 }

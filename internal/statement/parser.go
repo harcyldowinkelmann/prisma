@@ -355,15 +355,18 @@ func parseAmount(value string, decimalSeparator string, allowSign bool) (int64, 
 		return 0, fmt.Errorf("amount does not contain digits")
 	}
 	separator := determineDecimalSeparator(numeric, decimalSeparator)
-	if separator != 0 {
-		lastIndex := strings.LastIndex(numeric, string(separator))
-		whole := removeSeparators(numeric[:lastIndex])
-		fraction := removeSeparators(numeric[lastIndex+1:])
+	decimalIndex := strings.LastIndex(numeric, string(separator))
+	if decimalIndex >= 0 {
+		whole := removeSeparators(numeric[:decimalIndex])
+		fraction := removeSeparators(numeric[decimalIndex+1:])
 		if len(fraction) == 0 || len(fraction) > 2 {
 			return 0, fmt.Errorf("amount must contain at most two decimal places")
 		}
 		numeric = whole + "." + fraction
 	} else {
+		if separator != 0 && !hasValidDigitGroups(numeric) {
+			return 0, fmt.Errorf("amount does not match the selected decimal separator")
+		}
 		numeric = removeSeparators(numeric)
 	}
 	parts := strings.Split(numeric, ".")
@@ -384,6 +387,23 @@ func parseAmount(value string, decimalSeparator string, allowSign bool) (int64, 
 		cents = -cents
 	}
 	return cents, nil
+}
+
+func hasValidDigitGroups(value string) bool {
+	separatorIndex := strings.IndexAny(value, ".,")
+	if separatorIndex == -1 {
+		return true
+	}
+	groups := strings.Split(value, string(value[separatorIndex]))
+	if len(groups[0]) == 0 || len(groups[0]) > 3 {
+		return false
+	}
+	for _, group := range groups[1:] {
+		if len(group) != 3 {
+			return false
+		}
+	}
+	return true
 }
 
 func determineDecimalSeparator(value string, preference string) rune {
