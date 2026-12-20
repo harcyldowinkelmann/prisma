@@ -751,6 +751,122 @@ func TestStatementRowsCannotReconcileTheSameTransaction(t *testing.T) {
 	}
 }
 
+func TestStatementImportUsesTheChosenAmbiguousMatch(t *testing.T) {
+	repo := newTestRepository(t)
+	var candidateIDs []uuid.UUID
+	for _, description := range []string{"Card payment A", "Card payment B", "Card payment C"} {
+		id := uuid.New()
+		candidateIDs = append(candidateIDs, id)
+		saveTestTransaction(t, repo, models.Transaction{
+			UUID: id, Description: description, AmountCents: 1000,
+			Date: "2026-08-27", Category: "Fixed Expenses", Subcategory: "Bills", PaymentMethod: "Card", Active: true,
+		})
+	}
+	wrongTypeID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: wrongTypeID, Description: "Income of the same amount", AmountCents: 1000,
+		Date: "2026-08-27", Category: "Incomes", Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Archived expense", AmountCents: 1000,
+		Date: "2026-08-27", Category: "Fixed Expenses", Active: false,
+	})
+
+	entry := models.StatementEntry{
+		RowNumber: 2, Date: "2026-08-27", Description: "BANK PAYMENT",
+		AmountCents: 1000, Type: -1, Occurrence: 1,
+	}
+	entry.Fingerprint = statement.Fingerprint(entry.Date, entry.Description, entry.Type, entry.AmountCents, entry.Occurrence)
+	preview, err := repo.PrepareStatementPreview([]models.StatementEntry{entry})
+	if err != nil {
+		t.Fatalf("prepare ambiguous match: %v", err)
+	}
+	row := preview.Rows[0]
+	if row.Action != "skip" || row.MatchedTransactionID != "" || len(row.Candidates) != len(candidateIDs) {
+		t.Fatalf("expected the complete candidate list without a preselected match: %#v", row)
+	}
+	for index, candidate := range row.Candidates {
+		if candidate.TransactionID != candidateIDs[index].String() || candidate.Category != "Fixed Expenses" ||
+			candidate.Subcategory != "Bills" || candidate.PaymentMethod != "Card" {
+			t.Fatalf("unexpected match candidate: %#v", candidate)
+		}
+	}
+
+	row.Action = "reconcile"
+	row.MatchedTransactionID = wrongTypeID.String()
+	if _, err := repo.ImportStatementRows([]models.StatementEntry{row}, models.StatementImportOptions{}); err == nil {
+		t.Fatal("expected confirmation to reject an ineligible transaction ID")
+	}
+	row.MatchedTransactionID = candidateIDs[2].String()
+	row.Category = "Ignored when reconciling"
+	row.Candidates = nil // Confirmation uses the selected ID and the current database state.
+	result, err := repo.ImportStatementRows([]models.StatementEntry{row}, models.StatementImportOptions{})
+	if err != nil || result.ReconciledCount != 1 || result.ImportedCount != 0 {
+		t.Fatalf("expected the chosen match to be reconciled: %#v, %v", result, err)
+	}
+	for index, id := range candidateIDs {
+		stored, err := repo.GetTransactionByID(id.String())
+		if err != nil || stored.Reconciled != (index == 2) || stored.IsPaid != (index == 2) || stored.Category != "Fixed Expenses" {
+			t.Fatalf("unexpected state after manual reconciliation: %#v, %v", stored, err)
+		}
+	}
+}
+
+func TestStatementImportUsesRowCategoriesAndValidatesThemAtomically(t *testing.T) {
+	repo := newTestRepository(t)
+	if err := repo.AddCategory("Archived income", 1); err != nil {
+		t.Fatalf("add test category: %v", err)
+	}
+	var archivedID string
+	if err := repo.db.QueryRow("SELECT uuid FROM categories WHERE name = ?;", "Archived income").Scan(&archivedID); err != nil {
+		t.Fatalf("read test category: %v", err)
+	}
+	if err := repo.SoftDeleteCategory(archivedID); err != nil {
+		t.Fatalf("archive test category: %v", err)
+	}
+	entries := []models.StatementEntry{
+		{RowNumber: 2, Date: "2026-08-27", Description: "Coffee", AmountCents: 500, Type: -1, Category: "Variable Expenses"},
+		{RowNumber: 3, Date: "2026-08-27", Description: "Rent", AmountCents: 90000, Type: -1},
+		{RowNumber: 4, Date: "2026-08-27", Description: "Salary", AmountCents: 180000, Type: 1},
+	}
+	for index := range entries {
+		entry := &entries[index]
+		entry.Action = "import"
+		entry.Occurrence = 1
+		entry.Fingerprint = statement.Fingerprint(entry.Date, entry.Description, entry.Type, entry.AmountCents, entry.Occurrence)
+	}
+	options := models.StatementImportOptions{ExpenseCategory: "Fixed Expenses"}
+	for _, invalidCategory := range []string{"", "Variable Expenses", "Archived income", "Unknown"} {
+		entries[2].Category = invalidCategory
+		if _, err := repo.ImportStatementRows(entries, options); err == nil || !strings.Contains(err.Error(), "statement row 4") {
+			t.Fatalf("expected invalid category %q on row 4 to be rejected, got %v", invalidCategory, err)
+		}
+		transactions, err := repo.GetTransactions(models.TransactionFilters{})
+		if err != nil || len(transactions) != 0 {
+			t.Fatalf("expected invalid category to roll back all rows: %#v, %v", transactions, err)
+		}
+	}
+	entries[2].Category = "Incomes"
+	result, err := repo.ImportStatementRows(entries, options)
+	if err != nil || result.ImportedCount != len(entries) {
+		t.Fatalf("expected imports to use row-specific categories or the batch default: %#v, %v", result, err)
+	}
+	wantCategories := map[string]string{"Coffee": "Variable Expenses", "Rent": "Fixed Expenses", "Salary": "Incomes"}
+	transactions, err := repo.GetTransactions(models.TransactionFilters{})
+	if err != nil || len(transactions) != len(wantCategories) {
+		t.Fatalf("unexpected imported transactions: %#v, %v", transactions, err)
+	}
+	for _, stored := range transactions {
+		if stored.Category != wantCategories[stored.Description] {
+			t.Fatalf("unexpected imported category: %#v", stored)
+		}
+	}
+	result, err = repo.ImportStatementRows(entries, models.StatementImportOptions{})
+	if err != nil || result.SkippedCount != len(entries) {
+		t.Fatalf("expected retries to skip imported rows without requiring their old categories: %#v, %v", result, err)
+	}
+}
+
 func TestReconciliationStateCanBeFilteredAndRequiresActiveTransaction(t *testing.T) {
 	repo := newTestRepository(t)
 	activeID := uuid.New()

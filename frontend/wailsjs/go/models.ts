@@ -228,6 +228,26 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class StatementMatchCandidate {
+	    transaction_id: string;
+	    description: string;
+	    category: string;
+	    subcategory: string;
+	    payment_method: string;
+
+	    static createFrom(source: any = {}) {
+	        return new StatementMatchCandidate(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.transaction_id = source["transaction_id"];
+	        this.description = source["description"];
+	        this.category = source["category"];
+	        this.subcategory = source["subcategory"];
+	        this.payment_method = source["payment_method"];
+	    }
+	}
 	export class StatementEntry {
 	    row_number: number;
 	    date: string;
@@ -241,6 +261,8 @@ export namespace models {
 	    matched_description: string;
 	    matched_reconciled: boolean;
 	    action: string;
+	    candidates?: StatementMatchCandidate[];
+	    category?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new StatementEntry(source);
@@ -260,6 +282,8 @@ export namespace models {
 	        this.matched_description = source["matched_description"];
 	        this.matched_reconciled = source["matched_reconciled"];
 	        this.action = source["action"];
+	        this.candidates = source["candidates"]?.map((match: any) => StatementMatchCandidate.createFrom(match));
+	        this.category = source["category"];
 	    }
 	}
 	export class StatementImportOptions {

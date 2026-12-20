@@ -27,20 +27,31 @@ type StatementParseOptions struct {
 	DecimalSeparator  string `json:"decimal_separator"`
 }
 
+// StatementMatchCandidate describes an existing transaction eligible for review.
+type StatementMatchCandidate struct {
+	TransactionID string `json:"transaction_id"`
+	Description   string `json:"description"`
+	Category      string `json:"category"`
+	Subcategory   string `json:"subcategory"`
+	PaymentMethod string `json:"payment_method"`
+}
+
 // StatementEntry is one valid, normalized row from a statement.
 type StatementEntry struct {
-	RowNumber            int    `json:"row_number"`
-	Date                 string `json:"date"`
-	Description          string `json:"description"`
-	AmountCents          int64  `json:"amount_cents"`
-	Type                 int    `json:"type"`
-	Occurrence           int    `json:"occurrence"`
-	Fingerprint          string `json:"fingerprint"`
-	Duplicate            bool   `json:"duplicate"`
-	MatchedTransactionID string `json:"matched_transaction_id"`
-	MatchedDescription   string `json:"matched_description"`
-	MatchedReconciled    bool   `json:"matched_reconciled"`
-	Action               string `json:"action"`
+	RowNumber            int                       `json:"row_number"`
+	Date                 string                    `json:"date"`
+	Description          string                    `json:"description"`
+	AmountCents          int64                     `json:"amount_cents"`
+	Type                 int                       `json:"type"`
+	Occurrence           int                       `json:"occurrence"`
+	Fingerprint          string                    `json:"fingerprint"`
+	Duplicate            bool                      `json:"duplicate"`
+	MatchedTransactionID string                    `json:"matched_transaction_id"`
+	MatchedDescription   string                    `json:"matched_description"`
+	MatchedReconciled    bool                      `json:"matched_reconciled"`
+	Action               string                    `json:"action"`
+	Candidates           []StatementMatchCandidate `json:"candidates,omitempty"`
+	Category             string                    `json:"category,omitempty"`
 }
 
 // StatementRowError identifies a CSV row that could not be normalized.

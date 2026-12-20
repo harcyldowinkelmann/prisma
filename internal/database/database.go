@@ -844,7 +844,7 @@ func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]model
 	return r.scanTransactions(rows)
 }
 
-// PrepareStatementPreview identifies previously imported rows and unique matches.
+// PrepareStatementPreview identifies previously imported rows and reconciliation candidates.
 func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (models.StatementPreview, error) {
 	preview := models.StatementPreview{Rows: make([]models.StatementEntry, 0, len(entries)), Errors: []models.StatementRowError{}}
 	selectedMatches := make(map[string]bool)
@@ -863,88 +863,29 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 			continue
 		}
 
-		matchRows, err := r.db.Query(`
-			SELECT t.uuid, t.description
-			FROM transactions t
-			INNER JOIN categories c ON c.name = t.category
-			WHERE t.active = 1
-			  AND t.reconciled = 0
-			  AND t.date = ?
-			  AND t.amount_cents = ?
-			  AND c.type = ?
-			ORDER BY t.uuid
-			LIMIT 2;
-		`, entry.Date, entry.AmountCents, entry.Type)
+		candidates, err := r.findStatementMatches(entry, false, -1)
 		if err != nil {
-			return preview, fmt.Errorf("error finding statement match: %w", err)
+			return preview, err
 		}
-		type match struct {
-			id          string
-			description string
-		}
-		matches := make([]match, 0, 2)
-		for matchRows.Next() {
-			var candidate match
-			if err := matchRows.Scan(&candidate.id, &candidate.description); err != nil {
-				matchRows.Close()
-				return preview, fmt.Errorf("error scanning statement match: %w", err)
-			}
-			matches = append(matches, candidate)
-		}
-		if err := matchRows.Err(); err != nil {
-			matchRows.Close()
-			return preview, fmt.Errorf("error iterating statement matches: %w", err)
-		}
-		if err := matchRows.Close(); err != nil {
-			return preview, fmt.Errorf("error closing statement matches: %w", err)
-		}
-		if len(matches) == 1 {
-			entry.MatchedTransactionID = matches[0].id
-			entry.MatchedDescription = matches[0].description
-			if selectedMatches[entry.MatchedTransactionID] {
-				entry.Action = "skip"
-			} else {
+		entry.Candidates = candidates
+		entry.Action = "skip"
+		switch len(candidates) {
+		case 1:
+			entry.MatchedTransactionID = candidates[0].TransactionID
+			entry.MatchedDescription = candidates[0].Description
+			if !selectedMatches[entry.MatchedTransactionID] {
 				entry.Action = "reconcile"
 				selectedMatches[entry.MatchedTransactionID] = true
 			}
-		} else {
+		case 0:
 			entry.Action = "import"
-		}
-		if len(matches) == 0 {
-			reconciledRows, err := r.db.Query(`
-				SELECT t.uuid, t.description
-				FROM transactions t
-				INNER JOIN categories c ON c.name = t.category
-				WHERE t.active = 1
-				  AND t.reconciled = 1
-				  AND t.date = ?
-				  AND t.amount_cents = ?
-				  AND c.type = ?
-				ORDER BY t.uuid
-				LIMIT 2;
-			`, entry.Date, entry.AmountCents, entry.Type)
+			reconciledMatches, err := r.findStatementMatches(entry, true, 2)
 			if err != nil {
-				return preview, fmt.Errorf("error finding reconciled statement match: %w", err)
-			}
-			reconciledMatches := make([]match, 0, 2)
-			for reconciledRows.Next() {
-				var candidate match
-				if err := reconciledRows.Scan(&candidate.id, &candidate.description); err != nil {
-					reconciledRows.Close()
-					return preview, fmt.Errorf("error scanning reconciled statement match: %w", err)
-				}
-				reconciledMatches = append(reconciledMatches, candidate)
-			}
-			if err := reconciledRows.Err(); err != nil {
-				reconciledRows.Close()
-				return preview, fmt.Errorf("error iterating reconciled statement matches: %w", err)
-			}
-			if err := reconciledRows.Close(); err != nil {
-				return preview, fmt.Errorf("error closing reconciled statement matches: %w", err)
+				return preview, err
 			}
 			if len(reconciledMatches) == 1 {
-				entry.MatchedTransactionID = reconciledMatches[0].id
-				entry.MatchedDescription = reconciledMatches[0].description
+				entry.MatchedTransactionID = reconciledMatches[0].TransactionID
+				entry.MatchedDescription = reconciledMatches[0].Description
 				entry.MatchedReconciled = true
 				entry.Action = "skip"
 			}
@@ -952,6 +893,38 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 		preview.Rows = append(preview.Rows, entry)
 	}
 	return preview, nil
+}
+
+func (r *Repository) findStatementMatches(entry models.StatementEntry, reconciled bool, limit int) ([]models.StatementMatchCandidate, error) {
+	rows, err := r.db.Query(`
+		SELECT t.uuid, t.description, t.category, COALESCE(t.subcategory, ''), COALESCE(t.payment_method, '')
+		FROM transactions t
+		INNER JOIN categories c ON c.name = t.category
+		WHERE t.active = 1
+		  AND t.reconciled = ?
+		  AND t.date = ?
+		  AND t.amount_cents = ?
+		  AND c.type = ?
+		ORDER BY t.description, t.uuid
+		LIMIT ?;
+	`, reconciled, entry.Date, entry.AmountCents, entry.Type, limit)
+	if err != nil {
+		return nil, fmt.Errorf("error finding matches for statement row %d: %w", entry.RowNumber, err)
+	}
+	defer rows.Close()
+
+	var matches []models.StatementMatchCandidate
+	for rows.Next() {
+		var match models.StatementMatchCandidate
+		if err := rows.Scan(&match.TransactionID, &match.Description, &match.Category, &match.Subcategory, &match.PaymentMethod); err != nil {
+			return nil, fmt.Errorf("error reading a match for statement row %d: %w", entry.RowNumber, err)
+		}
+		matches = append(matches, match)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error reading matches for statement row %d: %w", entry.RowNumber, err)
+	}
+	return matches, nil
 }
 
 // ImportStatementRows atomically reconciles matches and imports new transactions.
@@ -967,26 +940,8 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 	}
 	defer tx.Rollback()
 
-	requiresIncomeCategory := false
-	requiresExpenseCategory := false
-	for _, entry := range entries {
-		if entry.Action == "import" {
-			requiresIncomeCategory = requiresIncomeCategory || entry.Type == 1
-			requiresExpenseCategory = requiresExpenseCategory || entry.Type == -1
-		}
-	}
-	if requiresIncomeCategory {
-		if err := validateImportCategory(tx, options.IncomeCategory, 1); err != nil {
-			return result, err
-		}
-	}
-	if requiresExpenseCategory {
-		if err := validateImportCategory(tx, options.ExpenseCategory, -1); err != nil {
-			return result, err
-		}
-	}
-
 	reconciledRows := make(map[uuid.UUID]int)
+	validatedCategoryTypes := make(map[string]int)
 	for _, entry := range entries {
 		if entry.Type != 1 && entry.Type != -1 {
 			return result, fmt.Errorf("statement row %d has an invalid transaction type", entry.RowNumber)
@@ -1046,9 +1001,18 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 			reconciledRows[matchedID] = entry.RowNumber
 			result.ReconciledCount++
 		case "import":
-			category := options.ExpenseCategory
-			if entry.Type == 1 {
-				category = options.IncomeCategory
+			category := entry.Category
+			if category == "" {
+				category = options.ExpenseCategory
+				if entry.Type == 1 {
+					category = options.IncomeCategory
+				}
+			}
+			if validatedCategoryTypes[category] != entry.Type {
+				if err := validateImportCategory(tx, category, entry.Type); err != nil {
+					return result, fmt.Errorf("statement row %d: %w", entry.RowNumber, err)
+				}
+				validatedCategoryTypes[category] = entry.Type
 			}
 			if _, err := tx.Exec(`
 				INSERT INTO transactions (
@@ -1074,7 +1038,6 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 }
 
 func validateImportCategory(tx *sql.Tx, category string, expectedType int) error {
-	category = strings.TrimSpace(category)
 	var count int
 	if err := tx.QueryRow(
 		"SELECT COUNT(*) FROM categories WHERE name = ? AND type = ? AND active = 1;",

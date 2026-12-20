@@ -5,7 +5,7 @@
         <v-icon icon="mdi-bank-transfer-in" class="mr-2"></v-icon>
         Import Bank Statement
         <v-spacer></v-spacer>
-        <v-btn icon="mdi-close" variant="text" aria-label="Close" @click="closeDialog"></v-btn>
+        <v-btn icon="mdi-close" variant="text" aria-label="Close" :disabled="loading" @click="closeDialog"></v-btn>
       </v-card-title>
       <v-divider></v-divider>
 
@@ -175,8 +175,8 @@
                   <th>Description</th>
                   <th>Type</th>
                   <th class="text-right">Amount</th>
-                  <th>Match</th>
                   <th style="min-width: 190px;">Action</th>
+                  <th style="min-width: 240px;">Match or category</th>
                 </tr>
               </thead>
               <tbody>
@@ -191,27 +191,57 @@
                   </td>
                   <td class="text-right">{{ formatMoney(row.amount_cents) }}</td>
                   <td>
-                    <span v-if="row.duplicate">Already imported</span>
-                    <span v-else-if="row.matched_reconciled">Already reconciled: {{ row.matched_description }}</span>
-                    <span v-else-if="row.matched_transaction_id">
-                      {{ row.matched_description }}
-                      <span v-if="conflictingRowNumber(row) !== undefined" class="text-medium-emphasis">
-                        (selected for row {{ conflictingRowNumber(row) }})
-                      </span>
-                    </span>
-                    <span v-else class="text-medium-emphasis">No unique match</span>
-                  </td>
-                  <td>
                     <v-select
-                      v-model="row.action"
+                      :model-value="row.action"
                       :items="actionOptions(row)"
                       item-title="title"
                       item-value="value"
                       density="compact"
                       variant="outlined"
                       hide-details
-                      :disabled="row.duplicate"
+                      :aria-label="`Action for row ${row.row_number}`"
+                      :disabled="row.duplicate || loading"
+                      @update:model-value="setRowAction(row, $event)"
                     ></v-select>
+                  </td>
+                  <td>
+                    <span v-if="row.duplicate">Already imported</span>
+                    <v-select
+                      v-else-if="row.action === 'import'"
+                      :model-value="categoryForRow(row)"
+                      :items="categoriesForRow(row)"
+                      item-title="name"
+                      item-value="name"
+                      label="Category"
+                      :aria-label="`Category for row ${row.row_number}`"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      :disabled="loading"
+                      @update:model-value="row.category = $event"
+                    ></v-select>
+                    <v-select
+                      v-else-if="row.action === 'reconcile' && row.candidates?.length > 1"
+                      v-model="row.matched_transaction_id"
+                      :items="matchOptions(row)"
+                      label="Choose a match"
+                      :aria-label="`Match for row ${row.row_number}`"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      :disabled="loading"
+                    ></v-select>
+                    <span v-else-if="row.matched_reconciled">Already reconciled: {{ row.matched_description }}</span>
+                    <span v-else-if="row.candidates?.length === 1">
+                      {{ row.candidates[0].description }}
+                      <span v-if="conflictingRowNumber(row, row.candidates[0].transaction_id) !== undefined" class="text-medium-emphasis">
+                        (selected for row {{ conflictingRowNumber(row, row.candidates[0].transaction_id) }})
+                      </span>
+                    </span>
+                    <span v-else-if="row.candidates?.length > 1" class="text-medium-emphasis">
+                      {{ row.candidates.length }} possible matches
+                    </span>
+                    <span v-else class="text-medium-emphasis">No matching transaction</span>
                   </td>
                 </tr>
               </tbody>
@@ -247,7 +277,7 @@
           v-else
           color="primary"
           :loading="loading"
-          :disabled="actionableCount === 0 || !importCategoriesAreValid"
+          :disabled="!canConfirmImport"
           @click="importStatement"
         >
           Confirm Import
@@ -314,11 +344,9 @@ const optionalColumnItems = computed(() => [{ title: 'Not used', value: -1 }, ..
 const actionableCount = computed(() => preview.value.rows.filter(row => row.action !== 'skip').length);
 const duplicateCount = computed(() => preview.value.rows.filter(row => row.duplicate).length);
 const reconciliationSelections = computed(() => new Map(
-  preview.value.rows.filter(row => row.action === 'reconcile')
+  preview.value.rows.filter(row => row.action === 'reconcile' && row.matched_transaction_id)
     .map(row => [row.matched_transaction_id, row.row_number]),
 ));
-const importsIncome = computed(() => preview.value.rows.some(row => row.action === 'import' && row.type === 1));
-const importsExpenses = computed(() => preview.value.rows.some(row => row.action === 'import' && row.type === -1));
 
 const mappingIsValid = computed(() => (
   parseOptions.date_column >= 0
@@ -328,22 +356,36 @@ const mappingIsValid = computed(() => (
     || (parseOptions.amount_mode === 'debit_credit' && (parseOptions.debit_column >= 0 || parseOptions.credit_column >= 0))
   )
 ));
-const importCategoriesAreValid = computed(() => (
-  (!importsIncome.value || Boolean(importOptions.income_category))
-  && (!importsExpenses.value || Boolean(importOptions.expense_category))
-));
+const canConfirmImport = computed(() => actionableCount.value > 0 && preview.value.rows.every(row => {
+  if (row.action === 'import') {
+    return categoriesForRow(row).some(category => category.name === categoryForRow(row));
+  }
+  if (row.action === 'reconcile') {
+    return row.candidates?.some(candidate => candidate.transaction_id === row.matched_transaction_id)
+      && conflictingRowNumber(row, row.matched_transaction_id) === undefined;
+  }
+  return true;
+}));
 
 function emptyInspection() {
   return { headers: [], sample_rows: [] };
 }
 
 function initializeCategories() {
-  if (!importOptions.income_category && incomeCategories.value.length) {
-    importOptions.income_category = incomeCategories.value[0].name;
+  if (!incomeCategories.value.some(category => category.name === importOptions.income_category)) {
+    importOptions.income_category = incomeCategories.value[0]?.name || '';
   }
-  if (!importOptions.expense_category && expenseCategories.value.length) {
-    importOptions.expense_category = expenseCategories.value[0].name;
+  if (!expenseCategories.value.some(category => category.name === importOptions.expense_category)) {
+    importOptions.expense_category = expenseCategories.value[0]?.name || '';
   }
+}
+
+function categoriesForRow(row) {
+  return row.type === 1 ? incomeCategories.value : expenseCategories.value;
+}
+
+function categoryForRow(row) {
+  return row.category || (row.type === 1 ? importOptions.income_category : importOptions.expense_category);
 }
 
 async function inspectFile() {
@@ -388,10 +430,12 @@ async function previewStatement() {
 }
 
 async function importStatement() {
+  if (loading.value || !canConfirmImport.value) return;
   loading.value = true;
   errorMessage.value = '';
   try {
-    const result = await ImportStatementRows(preview.value.rows, { ...importOptions });
+    const entries = preview.value.rows.map(({ candidates, ...entry }) => entry);
+    const result = await ImportStatementRows(entries, { ...importOptions });
     emit('imported', result);
     closeDialog();
   } catch (error) {
@@ -402,20 +446,43 @@ async function importStatement() {
   }
 }
 
-function conflictingRowNumber(row) {
-  const selectedRow = reconciliationSelections.value.get(row.matched_transaction_id);
+function conflictingRowNumber(row, transactionId) {
+  const selectedRow = reconciliationSelections.value.get(transactionId);
   return selectedRow === row.row_number ? undefined : selectedRow;
+}
+
+function matchOptions(row) {
+  return row.candidates.map(candidate => {
+    const conflictingRow = conflictingRowNumber(row, candidate.transaction_id);
+    const subtitle = [candidate.category, candidate.subcategory, candidate.payment_method, candidate.transaction_id.slice(0, 8)];
+    if (conflictingRow !== undefined) subtitle.push(`Selected for row ${conflictingRow}`);
+    return {
+      title: candidate.description,
+      value: candidate.transaction_id,
+      props: { disabled: conflictingRow !== undefined, subtitle: subtitle.filter(Boolean).join(' · ') },
+    };
+  });
 }
 
 function actionOptions(row) {
   if (row.duplicate) return [{ title: 'Skip duplicate', value: 'skip' }];
   const options = [];
-  if (row.matched_transaction_id && !row.matched_reconciled && conflictingRowNumber(row) === undefined) {
+  if (row.candidates?.some(candidate => conflictingRowNumber(row, candidate.transaction_id) === undefined)) {
     options.push({ title: 'Reconcile existing', value: 'reconcile' });
   }
   options.push({ title: 'Import as new', value: 'import' });
   options.push({ title: 'Skip', value: 'skip' });
   return options;
+}
+
+function setRowAction(row, action) {
+  if (action === 'reconcile') {
+    const available = row.candidates?.filter(candidate => conflictingRowNumber(row, candidate.transaction_id) === undefined) || [];
+    if (!available.some(candidate => candidate.transaction_id === row.matched_transaction_id)) {
+      row.matched_transaction_id = row.candidates?.length === 1 ? available[0]?.transaction_id || '' : '';
+    }
+  }
+  row.action = action;
 }
 
 function formatMoney(valueCents) {

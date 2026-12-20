@@ -1,22 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { compileScript, parse } from '@vue/compiler-sfc';
-import { computed, effectScope, reactive, ref, watch } from 'vue';
+import { effectScope, reactive } from 'vue';
 import { getMonthRange, startOfMonth } from '../src/utils/month.js';
-import { formatCurrencyFromCents } from '../src/utils/currency.js';
-
-// Exercise the compiled component setup with an isolated Wails bridge.
-function setupComponent(file, bindings, props = {}, emit = () => {}) {
-  const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
-  const compiled = compileScript(descriptor, { id: file });
-  const imports = Object.fromEntries(Object.keys(compiled.imports).map(name => [name, {}]));
-  Object.assign(imports, { computed, reactive, ref, watch, onMounted: () => {}, getMonthRange, startOfMonth, formatCurrencyFromCents }, bindings);
-  const source = compiled.content
-    .replace(/^import\s+[\s\S]*?\s+from\s+['"][^'"\r\n]+['"];?\r?$/gm, '')
-    .replace('export default', 'return');
-  const component = new Function(...Object.keys(imports), source)(...Object.values(imports));
-  return component.setup(props, { expose() {}, emit });
-}
+import { setupComponent } from './component-setup.js';
 
 for (const [date, expected] of [
   [new Date(2026, 10, 26), { startDate: '2026-11-01', endDate: '2026-11-30' }],
