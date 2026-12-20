@@ -9,6 +9,7 @@ import * as directives from 'vuetify/directives'
 
 // Components
 import App from './App.vue'
+import { WaitForStartup } from '../wailsjs/go/main/App'
 
 const myTheme = {
   dark: false,
@@ -31,4 +32,10 @@ const vuetify = createVuetify({
   },
 })
 
-createApp(App).use(vuetify).mount('#app')
+async function startFrontend() {
+  if (await WaitForStartup()) {
+    createApp(App).use(vuetify).mount('#app')
+  }
+}
+
+startFrontend().catch(error => console.error('Could not start the Prisma interface:', error))

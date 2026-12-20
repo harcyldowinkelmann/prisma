@@ -14,6 +14,7 @@ import (
 	"prisma/internal/statement"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,27 +27,28 @@ const maxBackupFileSize int64 = 100 * 1024 * 1024
 type App struct {
 	ctx            context.Context
 	db             *database.Repository
+	startupDone    chan struct{}
+	startupErr     error
+	startupDialog  sync.Once
 	notifierCancel context.CancelFunc
 	notifierDone   <-chan struct{}
 }
 
 // NewApp creates a new App application struct
 func NewApp() *App {
-	return &App{}
+	return &App{startupDone: make(chan struct{})}
 }
 
-// startup is called when the app starts. The context is saved
-// so we can call the runtime methods
-func (a *App) startup(ctx context.Context) {
+// startup initializes the database before the frontend starts using it.
+func (a *App) startup(ctx context.Context, openRepository func() (*database.Repository, error)) {
+	defer close(a.startupDone)
 	a.ctx = ctx
 
-	// Initializes the database repository
-	repo, err := database.NewRepository()
+	repo, err := openRepository()
 	if err != nil {
-		// TODO: Instead of Println, use Wails Runtime
-		// to show a fatal error dialog.
-		fmt.Printf("FATAL ERROR INITIALIZING DATABASE: %v\n", err)
-		os.Exit(1)
+		a.startupErr = err
+		fmt.Fprintf(os.Stderr, "Prisma could not initialize SQLite: %v\n", err)
+		return
 	}
 
 	// Injects the repository into the App struct
@@ -61,8 +63,37 @@ func (a *App) startup(ctx context.Context) {
 	a.notifierDone = notifier.StartBackgroundNotifier(notifierCtx, repo)
 }
 
+// WaitForStartup reports whether the frontend can safely use the database.
+func (a *App) WaitForStartup() bool {
+	<-a.startupDone
+	return a.startupErr == nil
+}
+
+func (a *App) reportStartupFailure(ctx context.Context, showDialog func(context.Context, runtime.MessageDialogOptions) (string, error), quit func(context.Context)) {
+	if a.WaitForStartup() {
+		return
+	}
+	a.startupDialog.Do(func() {
+		_, err := showDialog(ctx, runtime.MessageDialogOptions{
+			Type:    runtime.ErrorDialog,
+			Title:   "Prisma could not start",
+			Message: fmt.Sprintf("Prisma could not initialize its local SQLite database. The application will close.\n\nDetails: %v", a.startupErr),
+			Buttons: []string{"OK"},
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Could not show the startup error dialog: %v\n", err)
+		}
+		quit(ctx)
+	})
+}
+
 // shutdown stops background services before the application exits.
 func (a *App) shutdown(_ context.Context) {
+	select {
+	case <-a.startupDone:
+	default:
+		return
+	}
 	if a.notifierCancel != nil {
 		a.notifierCancel()
 	}
