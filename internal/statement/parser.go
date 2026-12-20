@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"io"
 	"prisma/internal/models"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var supportedDateFormats = map[string]string{
@@ -18,6 +21,14 @@ var supportedDateFormats = map[string]string{
 	"dd/mm/yyyy": "02/01/2006",
 	"mm-dd-yyyy": "01-02-2006",
 	"dd-mm-yyyy": "02-01-2006",
+}
+
+// Header aliases use the same normalized form returned by normalizeHeader.
+var portugueseDateHeaders = []string{
+	"data", "datalancamento", "datadelancamento", "datadolancamento",
+	"datatransacao", "datadetransacao", "datadatransacao",
+	"datamov", "datamovimento", "datadomovimento", "datamovimentacao", "datademovimentacao", "datadamovimentacao",
+	"dataoperacao", "datadeoperacao", "datadaoperacao", "datavalor", "datapagamento", "datadopagamento",
 }
 
 // Inspect identifies statement columns and returns a small preview.
@@ -62,13 +73,35 @@ func Inspect(content string, delimiter string, hasHeader bool) (models.Statement
 		lastSample = len(records)
 	}
 	inspection.SampleRows = records[dataStart:lastSample]
-	inspection.DetectedDateColumn = detectColumn(inspection.Headers, []string{"date", "transactiondate", "posteddate", "valuedate"})
-	inspection.DetectedDescriptionColumn = detectColumn(inspection.Headers, []string{"description", "memo", "details", "narrative", "transaction", "payee"})
-	inspection.DetectedAmountColumn = detectColumn(inspection.Headers, []string{"amount", "value", "transactionamount"})
-	inspection.DetectedDebitColumn = detectColumn(inspection.Headers, []string{"debit", "withdrawal", "moneyout", "outflow"})
-	inspection.DetectedCreditColumn = detectColumn(inspection.Headers, []string{"credit", "deposit", "moneyin", "inflow"})
-	if inspection.DetectedDateColumn >= 0 && inspection.DetectedDateColumn < len(records[dataStart]) {
-		inspection.DetectedDateFormat = detectDateFormat(records[dataStart][inspection.DetectedDateColumn])
+	headers := make([]string, len(inspection.Headers))
+	for index, header := range inspection.Headers {
+		headers[index] = normalizeHeader(header)
+	}
+	inspection.DetectedDateColumn = detectColumn(headers, append([]string{"date", "transactiondate", "posteddate", "valuedate"}, portugueseDateHeaders...)...)
+	inspection.DetectedDescriptionColumn = detectColumn(headers,
+		"description", "memo", "details", "narrative", "transaction", "payee",
+		"descricao", "descricaodatransacao", "descricaodolancamento", "descricaodamovimentacao", "descricaodaoperacao",
+		"historico", "historicodolancamento", "historicodamovimentacao",
+		"lancamento", "detalhe", "detalhes", "movimentacao", "beneficiario", "favorecido",
+	)
+	inspection.DetectedAmountColumn = detectColumn(headers,
+		"amount", "value", "transactionamount",
+		"valor", "valorlancamento", "valordolancamento", "valortransacao", "valordatransacao",
+		"valoroperacao", "valordaoperacao", "valormovimento", "valordomovimento", "valormovimentacao", "valordamovimentacao",
+	)
+	inspection.DetectedDebitColumn = detectColumn(headers,
+		"debit", "withdrawal", "moneyout", "outflow",
+		"debito", "debitos", "valordebito", "valordodebito", "valoremdebito",
+		"saida", "saidas", "valorsaida", "valordasaida", "retirada", "saque",
+	)
+	inspection.DetectedCreditColumn = detectColumn(headers,
+		"credit", "deposit", "moneyin", "inflow",
+		"credito", "creditos", "valorcredito", "valordocredito", "valoremcredito",
+		"entrada", "entradas", "valorentrada", "valordaentrada", "deposito", "depositos",
+	)
+	if column := inspection.DetectedDateColumn; column >= 0 && column < len(records[dataStart]) {
+		dayFirst := slices.Contains(portugueseDateHeaders, headers[column])
+		inspection.DetectedDateFormat = detectDateFormat(records[dataStart][column], dayFirst)
 	}
 	return inspection, nil
 }
@@ -127,7 +160,8 @@ func readRecords(content string, delimiter string) ([][]string, string, error) {
 	reader := csv.NewReader(strings.NewReader(content))
 	reader.Comma = delimiterRune
 	reader.FieldsPerRecord = -1
-	reader.TrimLeadingSpace = true
+	// With tabs as delimiters, trimming leading whitespace consumes empty fields.
+	reader.TrimLeadingSpace = delimiterRune != '\t'
 	reader.ReuseRecord = false
 
 	var records [][]string
@@ -200,28 +234,28 @@ func normalizeHeaders(headers []string) []string {
 	return result
 }
 
-func detectColumn(headers []string, candidates []string) int {
+func detectColumn(headers []string, candidates ...string) int {
 	for index, header := range headers {
-		normalized := normalizeHeader(header)
-		for _, candidate := range candidates {
-			if normalized == candidate {
-				return index
-			}
+		if slices.Contains(candidates, header) {
+			return index
 		}
 	}
 	return -1
 }
 
 func normalizeHeader(value string) string {
-	return strings.Map(func(character rune) rune {
+	value = strings.ToLower(norm.NFD.String(value))
+	value = strings.ReplaceAll(value, "r$", "")
+	normalized := strings.Map(func(character rune) rune {
 		if unicode.IsLetter(character) || unicode.IsDigit(character) {
-			return unicode.ToLower(character)
+			return character
 		}
 		return -1
 	}, value)
+	return strings.TrimSuffix(normalized, "brl")
 }
 
-func detectDateFormat(value string) string {
+func detectDateFormat(value string, dayFirst bool) string {
 	value = strings.TrimSpace(value)
 	if _, err := time.Parse("2006-01-02", value); err == nil {
 		return "yyyy-mm-dd"
@@ -241,6 +275,9 @@ func detectDateFormat(value string) string {
 	}
 	if second > 12 {
 		return "mm" + separator + "dd" + separator + "yyyy"
+	}
+	if dayFirst {
+		return "dd" + separator + "mm" + separator + "yyyy"
 	}
 	return "mm" + separator + "dd" + separator + "yyyy"
 }
