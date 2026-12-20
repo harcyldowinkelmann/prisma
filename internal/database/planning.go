@@ -267,6 +267,7 @@ func (r *Repository) GetBudgetSummaries(month string) ([]models.BudgetSummary, e
 		SELECT b.uuid, b.month, b.category, b.limit_cents,
 		       COALESCE(SUM(t.amount_cents), 0)
 		FROM budgets b
+		INNER JOIN categories c ON c.name = b.category AND c.active = 1 AND c.type = -1
 		LEFT JOIN transactions t
 		       ON t.category = b.category
 		      AND t.active = 1

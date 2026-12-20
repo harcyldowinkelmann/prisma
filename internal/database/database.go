@@ -1367,14 +1367,21 @@ func (r *Repository) UpdateCategory(uuid string, name string, t int) error {
 	}
 	defer tx.Rollback()
 	var oldName string
-	if err := tx.QueryRow("SELECT name FROM categories WHERE uuid = ? AND active = 1;", uuid).Scan(&oldName); err != nil {
+	var oldType int
+	if err := tx.QueryRow("SELECT name, type FROM categories WHERE uuid = ? AND active = 1;", uuid).Scan(&oldName, &oldType); err != nil {
 		return fmt.Errorf("error finding active category: %w", err)
 	}
 	if _, err := tx.Exec("UPDATE categories SET name = ?, type = ? WHERE uuid = ?;", name, t, uuid); err != nil {
 		return fmt.Errorf("error updating category: %w", err)
 	}
+	if _, err := tx.Exec(`
+		UPDATE transactions
+		SET category = ?, reconciled = CASE WHEN ? THEN 0 ELSE reconciled END
+		WHERE category = ?;
+	`, name, t != oldType, oldName); err != nil {
+		return fmt.Errorf("error updating transaction categories: %w", err)
+	}
 	for _, query := range []string{
-		"UPDATE transactions SET category = ? WHERE category = ?;",
 		"UPDATE recurring_schedules SET category = ? WHERE category = ?;",
 		"UPDATE budgets SET category = ? WHERE category = ?;",
 	} {

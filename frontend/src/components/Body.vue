@@ -3,10 +3,45 @@
     <v-card-title class="d-flex align-center pa-2">
       <span class="text-subtitle-1 font-weight-bold ml-2">{{ title }}</span>
       <v-spacer></v-spacer>
-      <!-- Buttons deferred for future logic -->
-      <v-btn icon="mdi-filter" variant="text" size="small" color="grey"></v-btn>
-      <v-btn icon="mdi-pencil" variant="text" size="small" color="grey"></v-btn>
-      <v-btn icon="mdi-eye-off" variant="text" size="small" color="error"></v-btn>
+      <v-menu location="bottom end">
+        <template #activator="{ props: menuProps }">
+          <v-btn
+            v-bind="menuProps"
+            icon="mdi-filter"
+            variant="text"
+            size="small"
+            :color="paymentFilter === 'all' ? 'grey' : 'primary'"
+            :aria-label="`Filter ${title} by payment status`"
+            title="Filter by payment status"
+          ></v-btn>
+        </template>
+        <v-list density="compact">
+          <v-list-item
+            v-for="option in paymentFilterOptions"
+            :key="option.value"
+            :title="option.title"
+            :active="paymentFilter === option.value"
+            @click="paymentFilter = option.value"
+          ></v-list-item>
+        </v-list>
+      </v-menu>
+      <v-btn
+        icon="mdi-pencil"
+        variant="text"
+        size="small"
+        :aria-label="`Edit ${title} column`"
+        title="Edit column"
+        @click="emit('request-edit-column')"
+      ></v-btn>
+      <v-btn
+        icon="mdi-eye-off"
+        variant="text"
+        size="small"
+        color="error"
+        :aria-label="`Archive ${title} column`"
+        title="Archive column"
+        @click="emit('request-archive-column')"
+      ></v-btn>
       
       <v-btn
         icon="mdi-plus-box"
@@ -20,12 +55,12 @@
     <v-divider></v-divider>
 
     <v-card-text class="pa-0 flex-grow-1 overflow-y-auto" style="min-height: 150px; max-height: 500px;">
-      <div v-if="!safeItems.length" class="pa-4 text-caption text-disabled text-center">
-        No transactions.
+      <div v-if="!visibleItems.length" class="pa-4 text-caption text-disabled text-center">
+        {{ paymentFilter === 'all' ? 'No transactions.' : 'No transactions match this filter.' }}
       </div>
 
       <v-expansion-panels v-else variant="accordion" class="custom-panels" multiple>
-        <v-expansion-panel v-for="(item, index) in safeItems" :key="item?.id || index">
+        <v-expansion-panel v-for="(item, index) in visibleItems" :key="item?.id || index">
           <v-expansion-panel-title>
             <div class="w-100 pe-2">
               <div class="d-flex justify-space-between align-center">
@@ -64,7 +99,7 @@
     <v-divider></v-divider>
 
     <v-card-actions class="pa-4 bg-surface-light">
-      <strong>Total:</strong>
+      <strong>{{ paymentFilter === 'all' ? 'Total' : 'Filtered total' }}</strong>
       <v-spacer></v-spacer>
       <strong>{{ formatMoney(totalValue) }}</strong>
     </v-card-actions>
@@ -72,7 +107,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { formatCurrencyFromCents } from '../utils/currency';
 
 const props = defineProps({
@@ -90,11 +125,22 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate']);
+const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-edit-column', 'request-archive-column']);
 
 const safeItems = computed(() => {
   if (!props.items || !Array.isArray(props.items)) return [];
   return props.items.filter(i => i != null);
+});
+
+const paymentFilterOptions = [
+  { title: 'All transactions', value: 'all' },
+  { title: 'Paid', value: 'paid' },
+  { title: 'Pending', value: 'pending' },
+];
+const paymentFilter = ref('all');
+const visibleItems = computed(() => {
+  if (paymentFilter.value === 'all') return safeItems.value;
+  return safeItems.value.filter(item => Boolean(item.is_paid) === (paymentFilter.value === 'paid'));
 });
 
 function onAddClick() {
@@ -110,7 +156,7 @@ function onInactivateClick(item) {
 }
 
 const totalValue = computed(() => {
-  return safeItems.value.reduce((acc, item) => acc + (item.amount_cents || 0), 0)
+  return visibleItems.value.reduce((acc, item) => acc + (item.amount_cents || 0), 0)
 });
 
 function formatMoney(valueCents) {

@@ -1130,7 +1130,7 @@ func TestCategoryChangesPreservePlanningReferencesAndStopArchivedRules(t *testin
 	}
 	saveTestTransaction(t, repo, models.Transaction{
 		UUID: uuid.New(), Description: "Trip", AmountCents: 5000,
-		Date: "2027-04-10", Category: "Travel Expenses", Active: true,
+		Date: "2027-04-10", Category: "Travel Expenses", Active: true, IsPaid: true, Reconciled: true,
 	})
 	if err := repo.SaveBudget("2027-04", "Travel Expenses", 10000); err != nil {
 		t.Fatalf("save planning category budget: %v", err)
@@ -1147,8 +1147,8 @@ func TestCategoryChangesPreservePlanningReferencesAndStopArchivedRules(t *testin
 		t.Fatalf("rename planning category: %v", err)
 	}
 	transactions, err := repo.GetTransactions(models.TransactionFilters{})
-	if err != nil || len(transactions) != 1 || transactions[0].Category != "Travel and Leisure" {
-		t.Fatalf("expected transaction category reference to be renamed: %#v, %v", transactions, err)
+	if err != nil || len(transactions) != 1 || transactions[0].Category != "Travel and Leisure" || !transactions[0].Reconciled {
+		t.Fatalf("expected the category reference to change while preserving reconciliation: %#v, %v", transactions, err)
 	}
 	budgets, err := repo.GetBudgetSummaries("2027-04")
 	if err != nil || len(budgets) != 1 || budgets[0].Category != "Travel and Leisure" {
@@ -1168,6 +1168,47 @@ func TestCategoryChangesPreservePlanningReferencesAndStopArchivedRules(t *testin
 	}
 	if len(schedules) != 0 {
 		t.Fatalf("expected category archive to stop recurring rules, got %#v", schedules)
+	}
+	budgets, err = repo.GetBudgetSummaries("2027-04")
+	if err != nil || len(budgets) != 0 {
+		t.Fatalf("expected archived category to be excluded from budget summaries: %#v, %v", budgets, err)
+	}
+	backup, err := repo.BuildBackup(time.Now())
+	if err != nil || len(backup.Budgets) != 1 || len(backup.Transactions) != 1 || !backup.Transactions[0].Active {
+		t.Fatalf("expected category archive to retain its budget and transaction in the backup: %#v, %v", backup, err)
+	}
+}
+
+func TestChangingCategoryTypeResetsReconciliationAndRemovesBudget(t *testing.T) {
+	repo := newTestRepository(t)
+	categories, err := repo.GetCategories()
+	if err != nil {
+		t.Fatalf("get seed categories: %v", err)
+	}
+	var categoryID string
+	for _, category := range categories {
+		if category.Name == "Fixed Expenses" {
+			categoryID = category.UUID
+		}
+	}
+	transactionID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: transactionID, Description: "Recorded amount", AmountCents: 5000,
+		Date: "2027-04-10", Category: "Fixed Expenses", Active: true, IsPaid: true, Reconciled: true,
+	})
+	if err := repo.SaveBudget("2027-04", "Fixed Expenses", 10000); err != nil {
+		t.Fatalf("save expense budget: %v", err)
+	}
+	if err := repo.UpdateCategory(categoryID, "Regular Income", 1); err != nil {
+		t.Fatalf("change column to income: %v", err)
+	}
+	stored, err := repo.GetTransactionByID(transactionID.String())
+	if err != nil || stored.Category != "Regular Income" || stored.Reconciled || !stored.IsPaid {
+		t.Fatalf("expected only the category and reconciliation state to change: %#v, %v", stored, err)
+	}
+	backup, err := repo.BuildBackup(time.Now())
+	if err != nil || len(backup.Budgets) != 0 {
+		t.Fatalf("expected the incompatible expense budget to be removed: %#v, %v", backup.Budgets, err)
 	}
 }
 

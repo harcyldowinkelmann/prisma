@@ -10,9 +10,9 @@ function setupComponent(file, bindings, props = {}, emit = () => {}) {
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
   const compiled = compileScript(descriptor, { id: file });
   const imports = Object.fromEntries(Object.keys(compiled.imports).map(name => [name, {}]));
-  Object.assign(imports, { computed, ref, watch, onMounted: () => {}, getMonthRange, startOfMonth, formatCurrencyFromCents }, bindings);
+  Object.assign(imports, { computed, reactive, ref, watch, onMounted: () => {}, getMonthRange, startOfMonth, formatCurrencyFromCents }, bindings);
   const source = compiled.content
-    .replace(/^import .* from ['"].*['"];?\r?$/gm, '')
+    .replace(/^import\s+[\s\S]*?\s+from\s+['"][^'"\r\n]+['"];?\r?$/gm, '')
     .replace('export default', 'return');
   const component = new Function(...Object.keys(imports), source)(...Object.values(imports));
   return component.setup(props, { expose() {}, emit });
@@ -116,8 +116,102 @@ try {
   await latestRequest;
   assert.equal(delayed.dashboardLoading.value, false);
   assert.equal(Object.keys(delayed.transactionsByCategory.value).length, 0);
+
+  const columnItems = [
+    { id: 'paid', is_paid: true, amount_cents: 1000 },
+    { id: 'pending', is_paid: false, amount_cents: 750 },
+  ];
+  const firstColumn = setupComponent('../src/components/Body.vue', {}, { title: 'Incomes', items: columnItems });
+  const secondColumn = setupComponent('../src/components/Body.vue', {}, { title: 'Expenses', items: columnItems });
+  assert.equal(firstColumn.totalValue.value, 1750);
+  firstColumn.paymentFilter.value = 'paid';
+  assert.deepEqual(firstColumn.visibleItems.value.map(item => item.id), ['paid']);
+  assert.equal(firstColumn.totalValue.value, 1000);
+  assert.equal(secondColumn.totalValue.value, 1750);
+  firstColumn.paymentFilter.value = 'pending';
+  assert.deepEqual(firstColumn.visibleItems.value.map(item => item.id), ['pending']);
+  assert.equal(firstColumn.totalValue.value, 750);
+  firstColumn.paymentFilter.value = 'all';
+  assert.equal(firstColumn.totalValue.value, 1750);
+
+  const column = { uuid: 'expenses', name: 'Fixed Expenses', type: -1 };
+  const savedColumns = [];
+  const modal = setupComponent('../src/components/CategoryModal.vue', {
+    AddCategory: async (...args) => savedColumns.push(['add', ...args]),
+    UpdateCategory: async (...args) => savedColumns.push(['update', ...args]),
+  }, {}, event => assert.equal(event, 'saved'));
+  modal.formRef.value = { validate: async () => ({ valid: true }) };
+  modal.open(column);
+  assert.equal(modal.form.name, column.name);
+  assert.equal(modal.form.type, -1);
+  modal.form.name = ' Bills ';
+  modal.form.type = 1;
+  assert.equal(modal.typeChanged.value, true);
+  await modal.save();
+  assert.equal(modal.isOpen.value, false);
+  assert.deepEqual(savedColumns, [['update', column.uuid, 'Bills', 1]]);
+  modal.open();
+  assert.equal(modal.form.name, '');
+  assert.equal(modal.form.type, -1);
+  modal.form.name = 'Travel';
+  await modal.save();
+  assert.deepEqual(savedColumns[1], ['add', 'Travel', -1]);
+
+  const archived = [];
+  let confirmed = false;
+  const columnsApp = setupComponent('../src/App.vue', {
+    confirm: () => confirmed,
+    GetCategories: async () => archived.length ? [] : [column],
+    GetTransactions: async () => [],
+    GetFinancialMetrics: async () => ({}),
+    SoftDeleteCategory: async id => archived.push(id),
+  });
+  await columnsApp.loadAllData();
+  await columnsApp.archiveColumn(column);
+  assert.deepEqual(archived, []);
+  assert.equal(columnsApp.categories.value[0].uuid, column.uuid);
+  confirmed = true;
+  await columnsApp.archiveColumn(column);
+  assert.deepEqual(archived, [column.uuid]);
+  assert.deepEqual(columnsApp.categories.value, []);
+  assert.equal(columnsApp.categoryRefreshKey.value, 1);
+
+  let planningColumns = [column];
+  let delayPlanningCategories = false;
+  let finishOldPlanningRequest;
+  const planningProps = reactive({ refreshKey: 0, categoryRefreshKey: 0, currencyCode: 'USD' });
+  const planning = scope.run(() => setupComponent('../src/components/Planning.vue', {
+    GetCategories: async () => {
+      const categories = planningColumns;
+      if (delayPlanningCategories) await new Promise(resolve => { finishOldPlanningRequest = resolve; });
+      return categories;
+    },
+    GetSettings: async () => [],
+    GetRecurringSchedules: async () => planningColumns.length ? [{ category: column.name }] : [],
+    GetBudgetSummaries: async month => planningColumns.length ? [{ month, category: column.name, limit_cents: 1000 }] : [],
+    centsToDecimalString: cents => String(cents / 100),
+  }, planningProps));
+  planning.selectedBudgetMonth.value = new Date(2026, 10, 1);
+  await planning.loadPlanningData();
+  assert.equal(planning.recurringForm.category, column.name);
+  assert.equal(planning.recurringSchedules.value.length, 1);
+  assert.equal(planning.budgetSummaries.value.length, 1);
+  delayPlanningCategories = true;
+  const oldPlanningRequest = planning.loadPlanningData();
+  delayPlanningCategories = false;
+  planningColumns = [];
+  planningProps.categoryRefreshKey++;
+  planningProps.refreshKey++;
+  await new Promise(resolve => setImmediate(resolve));
+  finishOldPlanningRequest();
+  await oldPlanningRequest;
+  assert.deepEqual(planning.categories.value, []);
+  assert.deepEqual(planning.recurringSchedules.value, []);
+  assert.deepEqual(planning.budgetSummaries.value, []);
+  assert.equal(planning.recurringForm.category, '');
+  assert.equal(planning.budgetMonth.value, '2026-11');
 } finally {
   scope.stop();
 }
 
-console.log('Dashboard tests passed: shared monthly filters, navigation, refreshes and stale responses.');
+console.log('Dashboard tests passed: monthly filters, stale responses, column actions and planning refreshes.');

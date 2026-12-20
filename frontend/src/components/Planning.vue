@@ -280,6 +280,7 @@ import { centsToDecimalString, formatCurrencyFromCents, getCurrencySymbol } from
 const props = defineProps({
   currencyCode: { type: String, default: 'USD' },
   refreshKey: { type: Number, default: 0 },
+  categoryRefreshKey: { type: Number, default: 0 },
 });
 const emit = defineEmits(['data-changed']);
 
@@ -296,6 +297,8 @@ const recurringFormPanel = ref(null);
 const loading = ref(false);
 const errorMessage = ref('');
 const successMessage = ref('');
+let planningRequestId = 0;
+let budgetRequestId = 0;
 
 const recurringForm = reactive({
   description: '', amount: '', startDate: localDate(new Date()), endDate: '',
@@ -361,29 +364,38 @@ function hasBudget(categoryName) {
 }
 
 async function loadPlanningData() {
+  const requestId = ++planningRequestId;
   loading.value = true;
   errorMessage.value = '';
   try {
     const [categoryResults, subcategoryResults, paymentResults, tagResults, scheduleResults] = await Promise.all([
       GetCategories(), GetSettings('subcategories'), GetSettings('payment_methods'), GetSettings('tags'), GetRecurringSchedules(),
     ]);
+    if (requestId !== planningRequestId) return;
     categories.value = categoryResults || [];
     subcategories.value = (subcategoryResults || []).map(item => item.name);
     paymentMethods.value = (paymentResults || []).map(item => item.name);
     tags.value = (tagResults || []).map(item => item.name);
     recurringSchedules.value = scheduleResults || [];
-    if (!recurringForm.category && categories.value.length) recurringForm.category = categories.value[0].name;
+    if (!recurringForm.category) {
+      recurringForm.category = categories.value[0]?.name || '';
+    } else if (!categories.value.some(category => category.name === recurringForm.category)) {
+      recurringForm.category = '';
+    }
     await loadBudgets();
   } catch (error) {
+    if (requestId !== planningRequestId) return;
     console.error('Failed to load planning data:', error);
     errorMessage.value = 'Could not load planning data.';
   } finally {
-    loading.value = false;
+    if (requestId === planningRequestId) loading.value = false;
   }
 }
 
 async function loadBudgets() {
+  const requestId = ++budgetRequestId;
   const results = await GetBudgetSummaries(budgetMonth.value);
+  if (requestId !== budgetRequestId) return;
   budgetSummaries.value = results || [];
   for (const category of expenseCategories.value) {
     const summary = summaryFor(category.name);
@@ -516,7 +528,10 @@ function resetRecurringForm() {
 }
 
 onMounted(loadPlanningData);
-watch(() => props.refreshKey, loadBudgets);
+watch([() => props.refreshKey, () => props.categoryRefreshKey], ([, categoryKey], [, previousCategoryKey]) => {
+  if (categoryKey !== previousCategoryKey) return loadPlanningData();
+  return loadBudgets();
+});
 </script>
 
 <style scoped>

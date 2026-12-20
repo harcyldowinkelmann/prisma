@@ -56,6 +56,8 @@
                     @request-add="openModal"
                     @request-edit="openEditModal"
                     @request-inactivate="inactivateTransaction"
+                    @request-edit-column="$refs.categoryModalRef.open(cat)"
+                    @request-archive-column="archiveColumn(cat)"
                   />
                 </div>
               </div>
@@ -88,6 +90,7 @@
               class="full-page-view"
               :currency-code="currencyCode"
               :refresh-key="transactionsRefreshKey"
+              :category-refresh-key="categoryRefreshKey"
               @data-changed="loadAllData"
             />
           </v-window-item>
@@ -111,7 +114,7 @@
         @saved="onTransactionSaved"
       ></TransactionModal>
 
-      <CategoryModal ref="categoryModalRef" @saved="loadAllData" />
+      <CategoryModal ref="categoryModalRef" @saved="onColumnsChanged" />
     </v-main>
   </v-app>
 </template>
@@ -126,7 +129,7 @@ import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
 import { ref, onMounted, watch } from 'vue';
-import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode } from '../wailsjs/go/main/App';
+import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode, SoftDeleteCategory } from '../wailsjs/go/main/App';
 import { getMonthRange, startOfMonth } from './utils/month';
 
 const activeTab = ref('dashboard');
@@ -136,6 +139,7 @@ const editingTransaction = ref(null);
 const currencyCode = ref('USD');
 const metricsRefreshKey = ref(0);
 const transactionsRefreshKey = ref(0);
+const categoryRefreshKey = ref(0);
 const planningRestoreVersion = ref(0);
 const selectedMonth = ref(startOfMonth(new Date()));
 const dashboardMetrics = ref({});
@@ -177,6 +181,23 @@ async function inactivateTransaction(uuid) {
     console.error("Failed to archive transaction", err);
     alert("Error archiving transaction: " + err);
   }
+}
+
+async function archiveColumn(category) {
+  if (!confirm(`Archive “${category.name}”? It will be removed from the dashboard and budget totals, and its recurring rules will stop. Transactions will remain in the history.`)) return;
+
+  try {
+    await SoftDeleteCategory(category.uuid);
+    await onColumnsChanged();
+  } catch (err) {
+    console.error('Failed to archive column:', err);
+    alert('Could not archive the column.');
+  }
+}
+
+async function onColumnsChanged() {
+  categoryRefreshKey.value += 1;
+  await loadAllData();
 }
 
 async function loadAllData() {
