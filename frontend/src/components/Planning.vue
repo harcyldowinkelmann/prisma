@@ -213,9 +213,21 @@
                 <div class="text-h6">Recurring Rules</div>
               </div>
               <v-spacer></v-spacer>
-              <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="generateCurrentMonth">
-                Generate Current Month
-              </v-btn>
+              <v-form class="d-flex flex-wrap align-center ga-2" @submit.prevent="generateThroughDate">
+                <v-text-field
+                  v-model="generationThroughDate"
+                  class="generation-date"
+                  label="Generate through"
+                  type="date"
+                  variant="outlined"
+                  density="compact"
+                  hide-details
+                  :disabled="loading"
+                ></v-text-field>
+                <v-btn type="submit" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" :disabled="!generationThroughDate">
+                  Generate Occurrences
+                </v-btn>
+              </v-form>
             </div>
 
             <v-alert v-if="recurringSchedules.length === 0" type="info" variant="tonal">
@@ -317,6 +329,7 @@ const emit = defineEmits(['data-changed']);
 
 const activeSection = ref('budgets');
 const selectedBudgetMonth = ref(startOfMonth(new Date()));
+const generationThroughDate = ref(endOfCurrentMonth());
 const categories = ref([]);
 const budgetSummaries = ref([]);
 const budgetInputs = reactive({});
@@ -578,16 +591,19 @@ async function reactivateSchedule(schedule) {
   }
 }
 
-async function generateCurrentMonth() {
+async function generateThroughDate() {
+  if (loading.value || !generationThroughDate.value) return;
+  const throughDate = generationThroughDate.value;
   loading.value = true;
   errorMessage.value = '';
+  successMessage.value = '';
   try {
-    const generatedCount = await GenerateRecurringTransactions(endOfCurrentMonth());
-    successMessage.value = `${generatedCount} missing occurrence${generatedCount === 1 ? '' : 's'} generated.`;
+    const generatedCount = await GenerateRecurringTransactions(throughDate);
+    successMessage.value = `${generatedCount} missing occurrence${generatedCount === 1 ? '' : 's'} generated through ${throughDate}.`;
     if (generatedCount > 0) emit('data-changed');
   } catch (error) {
     console.error('Failed to generate recurring transactions:', error);
-    errorMessage.value = 'Could not generate recurring transactions.';
+    errorMessage.value = 'Could not generate recurring transactions. ' + String(error);
   } finally {
     loading.value = false;
   }
@@ -616,6 +632,10 @@ watch([() => props.refreshKey, () => props.categoryRefreshKey], ([, categoryKey]
 </script>
 
 <style scoped>
+.generation-date {
+  min-width: 180px;
+}
+
 .budget-table {
   overflow-x: auto;
 }

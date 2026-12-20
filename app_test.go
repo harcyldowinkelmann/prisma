@@ -28,7 +28,7 @@ func TestDatabaseStartupFailureShowsOneDialogBeforeQuitting(t *testing.T) {
 	default:
 		close(finishOpening)
 	}
-	if app.WaitForStartup() || !errors.Is(app.startupErr, databaseErr) || app.db != nil || app.notifierDone != nil {
+	if app.WaitForStartup() || !errors.Is(app.startupErr, databaseErr) || app.db != nil || app.notifierDone != nil || app.recurringGenerationDone != nil {
 		t.Fatal("expected the database failure to prevent normal startup")
 	}
 

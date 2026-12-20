@@ -195,8 +195,42 @@ try {
   assert.deepEqual(planning.budgetSummaries.value, []);
   assert.equal(planning.recurringForm.category, '');
   assert.equal(planning.budgetMonth.value, '2026-11');
+
+  let mountDashboard;
+  let unmountDashboard;
+  let onRecurringTransactionsGenerated;
+  let unsubscribed = false;
+  let generatedRows = [];
+  const recurringApp = scope.run(() => setupComponent('../src/App.vue', {
+    onMounted: callback => { mountDashboard = callback; },
+    onUnmounted: callback => { unmountDashboard = callback; },
+    EventsOn: (event, callback) => {
+      assert.equal(event, 'recurring-transactions-generated');
+      onRecurringTransactionsGenerated = callback;
+      return () => { unsubscribed = true; };
+    },
+    GetCategories: async () => [column],
+    GetCurrencyCode: async () => 'USD',
+    GetTransactions: async () => generatedRows,
+    GetFinancialMetrics: async () => ({ paid_expenses_cents: generatedRows.length * 1000 }),
+  }));
+  recurringApp.selectedMonth.value = new Date(2028, 1, 1);
+  mountDashboard();
+  const metricsRefreshKey = recurringApp.metricsRefreshKey.value;
+  const transactionsRefreshKey = recurringApp.transactionsRefreshKey.value;
+
+  generatedRows = [{ id: 'monthly-occurrence', date: '2028-02-29', category: column.name, amount_cents: 1000 }];
+  await onRecurringTransactionsGenerated();
+  assert.equal(recurringApp.metricsRefreshKey.value, metricsRefreshKey + 1);
+  assert.equal(recurringApp.transactionsRefreshKey.value, transactionsRefreshKey + 1);
+  assert.equal(recurringApp.transactionsByCategory.value[column.name][0].id, 'monthly-occurrence');
+  assert.equal(recurringApp.dashboardMetrics.value.paid_expenses_cents, 1000);
+  assert.equal(recurringApp.selectedMonth.value.getTime(), new Date(2028, 1, 1).getTime());
+
+  unmountDashboard();
+  assert.equal(unsubscribed, true);
 } finally {
   scope.stop();
 }
 
-console.log('Dashboard tests passed: monthly filters, stale responses, column actions and planning refreshes.');
+console.log('Dashboard tests passed: monthly filters, stale responses, column actions and recurring generation refreshes.');

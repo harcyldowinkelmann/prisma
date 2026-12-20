@@ -20,6 +20,7 @@ try {
   const updates = [];
   const reactions = [];
   const creates = [];
+  const generationDates = [];
   let confirmed = false;
   let rejectReactivation = false;
   let dashboardRefreshes = 0;
@@ -31,6 +32,10 @@ try {
     GetSettings: async () => [],
     GetBudgetSummaries: async () => [],
     GetRecurringSchedules: async () => structuredClone(schedules),
+    GenerateRecurringTransactions: async throughDate => {
+      generationDates.push(throughDate);
+      return generationDates.length === 1 ? 2 : 0;
+    },
     confirm: () => confirmed,
     AddRecurringSchedule: async (...fields) => { creates.push(fields); },
     UpdateRecurringSchedule: async (id, ...fields) => {
@@ -95,8 +100,24 @@ try {
   await planning.saveRecurringSchedule();
   assert.equal(creates.length, 1);
   assert.deepEqual(creates[0].slice(0, 2), ['New rule', '7.25']);
+
+  assert.equal(planning.generationThroughDate.value, planning.endOfCurrentMonth());
+  planning.generationThroughDate.value = '';
+  await planning.generateThroughDate();
+  assert.deepEqual(generationDates, []);
+
+  planning.generationThroughDate.value = '2028-06-15';
+  const refreshesBeforeGeneration = dashboardRefreshes;
+  await planning.generateThroughDate();
+  assert.deepEqual(generationDates, ['2028-06-15']);
+  assert.match(planning.successMessage.value, /2 missing occurrences generated through 2028-06-15/);
+  assert.equal(dashboardRefreshes, refreshesBeforeGeneration + 1);
+
+  await planning.generateThroughDate();
+  assert.match(planning.successMessage.value, /0 missing occurrences generated through 2028-06-15/);
+  assert.equal(dashboardRefreshes, refreshesBeforeGeneration + 1);
 } finally {
   scope.stop();
 }
 
-console.log('Recurring planning tests passed: editing active and stopped rules, confirmation, reactivation and creation.');
+console.log('Recurring planning tests passed: rule lifecycle, chosen generation dates and refreshes.');

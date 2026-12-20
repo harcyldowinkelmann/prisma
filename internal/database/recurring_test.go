@@ -9,6 +9,32 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestRecurringGenerationHonorsACustomInclusiveDateBeyondTheOldLimit(t *testing.T) {
+	repo := newTestRepository(t)
+	start := time.Date(1800, time.January, 1, 0, 0, 0, 0, time.UTC)
+	first := start.AddDate(0, 0, 12000*7)
+	last := first.AddDate(0, 0, 7)
+	through := last.Format("2006-01-02")
+	schedule := models.RecurringSchedule{
+		UUID: uuid.NewString(), Description: "Weekly subscription", AmountCents: 2000,
+		StartDate: start.Format("2006-01-02"), Frequency: "weekly", Category: "Fixed Expenses",
+		GenerateFrom: first.Format("2006-01-02"),
+	}
+	if err := repo.SaveRecurringSchedule(schedule); err != nil {
+		t.Fatalf("save recurring schedule: %v", err)
+	}
+	if count, err := repo.GenerateRecurringTransactions(through); err != nil || count != 2 {
+		t.Fatalf("generate through chosen date: count=%d, err=%v", count, err)
+	}
+	if count, err := repo.GenerateRecurringTransactions(through); err != nil || count != 0 {
+		t.Fatalf("expected no duplicate occurrences: count=%d, err=%v", count, err)
+	}
+	rows, err := repo.GetTransactions(models.TransactionFilters{})
+	if err != nil || len(rows) != 2 || rows[0].Date != through || rows[1].Date != schedule.GenerateFrom {
+		t.Fatalf("expected exactly the two occurrences through the selected date: %#v, %v", rows, err)
+	}
+}
+
 func TestRecurringScheduleEditStartsAfterTheLastGeneratedOccurrence(t *testing.T) {
 	repo := newTestRepository(t)
 	schedule := models.RecurringSchedule{

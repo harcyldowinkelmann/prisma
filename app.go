@@ -25,13 +25,15 @@ const maxBackupFileSize int64 = 100 * 1024 * 1024
 
 // App struct
 type App struct {
-	ctx            context.Context
-	db             *database.Repository
-	startupDone    chan struct{}
-	startupErr     error
-	startupDialog  sync.Once
-	notifierCancel context.CancelFunc
-	notifierDone   <-chan struct{}
+	ctx                     context.Context
+	db                      *database.Repository
+	startupDone             chan struct{}
+	startupErr              error
+	startupDialog           sync.Once
+	backgroundCancel        context.CancelFunc
+	notifierDone            <-chan struct{}
+	recurringGenerationDone <-chan struct{}
+	recurringGenerationMu   sync.Mutex
 }
 
 // NewApp creates a new App application struct
@@ -53,14 +55,18 @@ func (a *App) startup(ctx context.Context, openRepository func() (*database.Repo
 
 	// Injects the repository into the App struct
 	a.db = repo
-	if _, err := repo.GenerateRecurringTransactions(lastDayOfCurrentMonth()); err != nil {
+	throughDate := lastDayOfCurrentMonth()
+	lastGeneratedThrough := ""
+	if _, err := a.GenerateRecurringTransactions(throughDate); err != nil {
 		fmt.Printf("ERROR GENERATING RECURRING TRANSACTIONS: %v\n", err)
+	} else {
+		lastGeneratedThrough = throughDate
 	}
 
-	// Start the background notification service
-	notifierCtx, cancelNotifier := context.WithCancel(ctx)
-	a.notifierCancel = cancelNotifier
-	a.notifierDone = notifier.StartBackgroundNotifier(notifierCtx, repo)
+	backgroundCtx, cancel := context.WithCancel(ctx)
+	a.backgroundCancel = cancel
+	a.notifierDone = notifier.StartBackgroundNotifier(backgroundCtx, repo)
+	a.recurringGenerationDone = a.startRecurringGeneration(backgroundCtx, lastGeneratedThrough)
 }
 
 // WaitForStartup reports whether the frontend can safely use the database.
@@ -94,14 +100,21 @@ func (a *App) shutdown(_ context.Context) {
 	default:
 		return
 	}
-	if a.notifierCancel != nil {
-		a.notifierCancel()
+	if a.backgroundCancel == nil {
+		return
 	}
-	if a.notifierDone != nil {
+	a.backgroundCancel()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for _, done := range []<-chan struct{}{a.notifierDone, a.recurringGenerationDone} {
+		if done == nil {
+			continue
+		}
 		select {
-		case <-a.notifierDone:
-		case <-time.After(2 * time.Second):
-			fmt.Println("Timed out while stopping the background notification service.")
+		case <-done:
+		case <-timer.C:
+			fmt.Println("Timed out while stopping the background services.")
+			return
 		}
 	}
 }
@@ -238,8 +251,7 @@ func containsOnlyDigits(value string) bool {
 }
 
 func lastDayOfCurrentMonth() string {
-	now := time.Now()
-	return time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+	return lastDayOfMonth(time.Now())
 }
 
 func (a *App) SoftDeleteTransaction(uuid string) (string, error) {
@@ -476,6 +488,8 @@ func (a *App) AddRecurringSchedule(description string, amount string, startDate 
 		return err
 	}
 	schedule.UUID = uuid.New().String()
+	a.recurringGenerationMu.Lock()
+	defer a.recurringGenerationMu.Unlock()
 	if err := a.db.SaveRecurringSchedule(schedule); err != nil {
 		return err
 	}
@@ -511,6 +525,8 @@ func (a *App) UpdateRecurringSchedule(scheduleUUID, description, amount, startDa
 		return err
 	}
 	schedule.UUID = scheduleUUID
+	a.recurringGenerationMu.Lock()
+	defer a.recurringGenerationMu.Unlock()
 	return a.db.UpdateRecurringSchedule(schedule, time.Now())
 }
 
@@ -518,6 +534,8 @@ func (a *App) ReactivateRecurringSchedule(scheduleUUID string) error {
 	if _, err := uuid.Parse(scheduleUUID); err != nil {
 		return fmt.Errorf("invalid recurring schedule UUID: %w", err)
 	}
+	a.recurringGenerationMu.Lock()
+	defer a.recurringGenerationMu.Unlock()
 	return a.db.ReactivateRecurringSchedule(scheduleUUID, time.Now())
 }
 
@@ -525,10 +543,14 @@ func (a *App) StopRecurringSchedule(scheduleUUID string) error {
 	if _, err := uuid.Parse(scheduleUUID); err != nil {
 		return fmt.Errorf("invalid recurring schedule UUID: %w", err)
 	}
+	a.recurringGenerationMu.Lock()
+	defer a.recurringGenerationMu.Unlock()
 	return a.db.SoftDeleteRecurringSchedule(scheduleUUID)
 }
 
 func (a *App) GenerateRecurringTransactions(throughDate string) (int, error) {
+	a.recurringGenerationMu.Lock()
+	defer a.recurringGenerationMu.Unlock()
 	return a.db.GenerateRecurringTransactions(throughDate)
 }
 

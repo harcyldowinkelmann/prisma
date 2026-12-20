@@ -342,7 +342,7 @@ func generateScheduleOccurrences(tx *sql.Tx, schedule models.RecurringSchedule, 
 	}
 
 	generatedCount := 0
-	for occurrenceIndex := 0; occurrenceIndex < 10000; occurrenceIndex++ {
+	for occurrenceIndex := 0; ; occurrenceIndex++ {
 		occurrence := recurringOccurrence(start, schedule.Frequency, occurrenceIndex)
 		if occurrence.After(through) {
 			break

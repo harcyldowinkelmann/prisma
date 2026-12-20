@@ -128,8 +128,9 @@ import Settings from './components/Settings.vue';
 import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
-import { ref, onMounted, watch } from 'vue';
+import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode, SoftDeleteCategory } from '../wailsjs/go/main/App';
+import { EventsOn } from '../wailsjs/runtime/runtime';
 import { getMonthRange, startOfMonth } from './utils/month';
 
 const activeTab = ref('dashboard');
@@ -146,6 +147,7 @@ const dashboardMetrics = ref({});
 const dashboardLoading = ref(false);
 const dashboardError = ref('');
 let dashboardRequestId = 0;
+let unsubscribeFromRecurringGeneration;
 
 const categories = ref([]);
 const transactionsByCategory = ref({});
@@ -270,9 +272,12 @@ async function onDataRestored() {
 }
 
 onMounted(() => {
+  unsubscribeFromRecurringGeneration = EventsOn('recurring-transactions-generated', loadAllData);
   loadAllData();
   loadCurrency();
 });
+
+onUnmounted(() => unsubscribeFromRecurringGeneration?.());
 
 watch(selectedMonth, loadDashboard, { flush: 'sync' });
 
