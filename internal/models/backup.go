@@ -1,7 +1,7 @@
 package models
 
 // BackupFormatVersion is the current portable Prisma backup schema.
-const BackupFormatVersion = 1
+const BackupFormatVersion = 2
 
 // BackupTransaction preserves a transaction and its internal provenance fields.
 type BackupTransaction struct {

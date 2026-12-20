@@ -125,17 +125,19 @@
 
         <v-window-item value="recurring">
           <v-card-text class="pa-4">
-            <v-expansion-panels v-model="recurringFormPanel" class="mb-5">
+            <v-expansion-panels ref="recurringPanel" v-model="recurringFormPanel" class="mb-5">
               <v-expansion-panel value="form">
                 <v-expansion-panel-title>
                   <div class="d-flex align-center">
                     <v-icon icon="mdi-calendar-sync" class="mr-2"></v-icon>
-                    New Recurring Transaction
+                    {{ editingScheduleId ? 'Edit Recurring Rule' : 'New Recurring Transaction' }}
                   </div>
                 </v-expansion-panel-title>
                 <v-expansion-panel-text>
                   <v-alert type="info" variant="tonal" density="compact" class="mb-4">
-                    Missing occurrences are created through the end of the current month. Existing occurrences are never duplicated.
+                    {{ editingScheduleId
+                      ? 'Changes apply to new occurrences from today and after the last generated occurrence.'
+                      : 'Missing occurrences are created through the end of the current month.' }}
                   </v-alert>
                   <v-row dense>
                     <v-col cols="12" md="6">
@@ -196,9 +198,10 @@
                       ></v-checkbox>
                     </v-col>
                   </v-row>
-                  <div class="d-flex justify-end mt-3">
-                    <v-btn color="primary" prepend-icon="mdi-content-save" :loading="loading" @click="createRecurringSchedule">
-                      Save Recurring Rule
+                  <div class="d-flex justify-end ga-2 mt-3">
+                    <v-btn v-if="editingScheduleId" variant="text" :disabled="loading" @click="resetRecurringForm">Cancel</v-btn>
+                    <v-btn color="primary" prepend-icon="mdi-content-save" :loading="loading" @click="saveRecurringSchedule">
+                      {{ editingScheduleId ? 'Save Changes' : 'Save Recurring Rule' }}
                     </v-btn>
                   </div>
                 </v-expansion-panel-text>
@@ -207,8 +210,7 @@
 
             <div class="d-flex flex-wrap align-center ga-2 mb-3">
               <div>
-                <div class="text-h6">Active Recurring Rules</div>
-                <div class="text-caption text-medium-emphasis">Stopping a rule does not remove transactions already generated.</div>
+                <div class="text-h6">Recurring Rules</div>
               </div>
               <v-spacer></v-spacer>
               <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="generateCurrentMonth">
@@ -217,7 +219,7 @@
             </div>
 
             <v-alert v-if="recurringSchedules.length === 0" type="info" variant="tonal">
-              No active recurring rules.
+              No recurring rules.
             </v-alert>
             <v-table v-else>
               <thead>
@@ -226,6 +228,7 @@
                   <th>Category</th>
                   <th>Frequency</th>
                   <th>Period</th>
+                  <th>Status</th>
                   <th class="text-right">Amount</th>
                   <th class="text-right">Actions</th>
                 </tr>
@@ -241,15 +244,41 @@
                   <td>{{ schedule.category }}</td>
                   <td class="text-capitalize">{{ schedule.frequency }}</td>
                   <td>{{ schedule.start_date }} → {{ schedule.end_date || 'No end date' }}</td>
+                  <td>
+                    <v-chip :color="schedule.active ? 'success' : undefined" size="small" variant="tonal">
+                      {{ schedule.active ? 'Active' : 'Stopped' }}
+                    </v-chip>
+                  </td>
                   <td class="text-right">{{ formatMoney(schedule.amount_cents) }}</td>
                   <td class="text-right">
                     <v-btn
+                      icon="mdi-pencil"
+                      color="primary"
+                      variant="text"
+                      title="Edit recurring rule"
+                      :aria-label="`Edit ${schedule.description}`"
+                      :disabled="loading"
+                      @click="editSchedule(schedule)"
+                    ></v-btn>
+                    <v-btn
+                      v-if="schedule.active"
                       icon="mdi-stop-circle-outline"
                       color="error"
                       variant="text"
                       title="Stop recurring rule"
                       aria-label="Stop recurring rule"
+                      :disabled="loading"
                       @click="stopSchedule(schedule)"
+                    ></v-btn>
+                    <v-btn
+                      v-else
+                      icon="mdi-play-circle-outline"
+                      color="success"
+                      variant="text"
+                      title="Reactivate recurring rule"
+                      :aria-label="`Reactivate ${schedule.description}`"
+                      :disabled="loading"
+                      @click="reactivateSchedule(schedule)"
                     ></v-btn>
                   </td>
                 </tr>
@@ -263,7 +292,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import {
   AddRecurringSchedule,
   DeleteBudget,
@@ -272,8 +301,10 @@ import {
   GetCategories,
   GetRecurringSchedules,
   GetSettings,
+  ReactivateRecurringSchedule,
   SaveBudget,
   StopRecurringSchedule,
+  UpdateRecurringSchedule,
 } from '../../wailsjs/go/main/App';
 import { centsToDecimalString, formatCurrencyFromCents, getCurrencySymbol } from '../utils/currency';
 
@@ -293,7 +324,9 @@ const recurringSchedules = ref([]);
 const subcategories = ref([]);
 const paymentMethods = ref([]);
 const tags = ref([]);
+const recurringPanel = ref(null);
 const recurringFormPanel = ref(null);
+const editingScheduleId = ref(null);
 const loading = ref(false);
 const errorMessage = ref('');
 const successMessage = ref('');
@@ -377,7 +410,7 @@ async function loadPlanningData() {
     paymentMethods.value = (paymentResults || []).map(item => item.name);
     tags.value = (tagResults || []).map(item => item.name);
     recurringSchedules.value = scheduleResults || [];
-    if (!recurringForm.category) {
+    if (!recurringForm.category && !editingScheduleId.value) {
       recurringForm.category = categories.value[0]?.name || '';
     } else if (!categories.value.some(category => category.name === recurringForm.category)) {
       recurringForm.category = '';
@@ -451,7 +484,28 @@ async function goToCurrentBudgetMonth() {
   await loadBudgets();
 }
 
-async function createRecurringSchedule() {
+function editSchedule(schedule) {
+  editingScheduleId.value = schedule.uuid;
+  Object.assign(recurringForm, {
+    description: schedule.description,
+    amount: centsToDecimalString(schedule.amount_cents),
+    startDate: schedule.start_date,
+    endDate: schedule.end_date,
+    frequency: schedule.frequency,
+    category: categories.value.some(category => category.name === schedule.category) ? schedule.category : '',
+    subcategory: schedule.subcategory,
+    paymentMethod: schedule.payment_method,
+    tags: schedule.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+    isPaid: schedule.is_paid,
+  });
+  errorMessage.value = '';
+  successMessage.value = '';
+  recurringFormPanel.value = 'form';
+  nextTick(() => recurringPanel.value?.$el?.scrollIntoView({ block: 'nearest' }));
+}
+
+async function saveRecurringSchedule() {
+  if (loading.value) return;
   const amount = String(recurringForm.amount || '').trim();
   const validAmount = /^(?:\d+|\d*\.\d{1,2})$/.test(amount) && !/^0*(?:\.0{1,2})?$/.test(amount);
   if (!recurringForm.description.trim() || !validAmount || !recurringForm.startDate || !recurringForm.category) {
@@ -464,28 +518,36 @@ async function createRecurringSchedule() {
   }
   loading.value = true;
   errorMessage.value = '';
+  successMessage.value = '';
+  const scheduleId = editingScheduleId.value;
   try {
-    await AddRecurringSchedule(
+    const fields = [
       recurringForm.description.trim(), amount, recurringForm.startDate, recurringForm.endDate || '',
       recurringForm.frequency, recurringForm.category, recurringForm.subcategory || '',
       recurringForm.paymentMethod || '', recurringForm.tags.join(', '), recurringForm.isPaid,
-    );
+    ];
+    if (scheduleId) {
+      await UpdateRecurringSchedule(scheduleId, ...fields);
+    } else {
+      await AddRecurringSchedule(...fields);
+    }
     resetRecurringForm();
     recurringSchedules.value = await GetRecurringSchedules() || [];
-    successMessage.value = 'Recurring rule saved and current-month occurrences generated.';
+    successMessage.value = scheduleId ? 'Recurring rule updated.' : 'Recurring rule added.';
     emit('data-changed');
   } catch (error) {
     console.error('Failed to save recurring rule:', error);
-    errorMessage.value = 'Could not save the recurring rule.';
+    errorMessage.value = 'Could not save the recurring rule. ' + String(error);
   } finally {
     loading.value = false;
   }
 }
 
 async function stopSchedule(schedule) {
-  if (!confirm(`Stop the recurring rule “${schedule.description}”? Existing transactions will remain.`)) return;
+  if (loading.value || !confirm(`Stop the recurring rule “${schedule.description}”? Existing transactions will remain.`)) return;
   loading.value = true;
   errorMessage.value = '';
+  successMessage.value = '';
   try {
     await StopRecurringSchedule(schedule.uuid);
     recurringSchedules.value = await GetRecurringSchedules() || [];
@@ -493,6 +555,24 @@ async function stopSchedule(schedule) {
   } catch (error) {
     console.error('Failed to stop recurring rule:', error);
     errorMessage.value = 'Could not stop the recurring rule.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function reactivateSchedule(schedule) {
+  if (loading.value || !confirm(`Reactivate “${schedule.description}”? Generation resumes from today and after the last generated occurrence.`)) return;
+  loading.value = true;
+  errorMessage.value = '';
+  successMessage.value = '';
+  try {
+    await ReactivateRecurringSchedule(schedule.uuid);
+    recurringSchedules.value = await GetRecurringSchedules() || [];
+    successMessage.value = 'Recurring rule reactivated.';
+    emit('data-changed');
+  } catch (error) {
+    console.error('Failed to reactivate recurring rule:', error);
+    errorMessage.value = 'Could not reactivate the recurring rule. ' + String(error);
   } finally {
     loading.value = false;
   }
@@ -514,6 +594,7 @@ async function generateCurrentMonth() {
 }
 
 function resetRecurringForm() {
+  editingScheduleId.value = null;
   recurringForm.description = '';
   recurringForm.amount = '';
   recurringForm.startDate = localDate(new Date());

@@ -22,7 +22,7 @@ func (r *Repository) SaveInstallmentTransactions(transaction models.Transaction,
 	if err != nil {
 		return fmt.Errorf("invalid installment start date: %w", err)
 	}
-	if err := r.validateActiveCategory(transaction.Category, 0); err != nil {
+	if err := validateActiveCategory(r.db, transaction.Category, 0); err != nil {
 		return err
 	}
 
@@ -72,6 +72,33 @@ func (r *Repository) SaveInstallmentTransactions(transaction models.Transaction,
 
 // SaveRecurringSchedule validates and stores a recurring transaction rule.
 func (r *Repository) SaveRecurringSchedule(schedule models.RecurringSchedule) error {
+	trimRecurringScheduleText(&schedule)
+	if err := validateRecurringSchedule(schedule); err != nil {
+		return err
+	}
+	if err := validateActiveCategory(r.db, schedule.Category, 0); err != nil {
+		return err
+	}
+	_, err := r.db.Exec(`
+		INSERT INTO recurring_schedules (`+recurringScheduleColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?);
+	`, schedule.UUID, schedule.Description, schedule.AmountCents,
+		schedule.StartDate, schedule.EndDate, schedule.Frequency, schedule.Category,
+		schedule.Subcategory, schedule.PaymentMethod, schedule.Tags, schedule.IsPaid, schedule.GenerateFrom)
+	if err != nil {
+		return fmt.Errorf("error saving recurring schedule: %w", err)
+	}
+	return nil
+}
+
+func trimRecurringScheduleText(schedule *models.RecurringSchedule) {
+	schedule.Description = strings.TrimSpace(schedule.Description)
+	schedule.Subcategory = strings.TrimSpace(schedule.Subcategory)
+	schedule.PaymentMethod = strings.TrimSpace(schedule.PaymentMethod)
+	schedule.Tags = strings.TrimSpace(schedule.Tags)
+}
+
+func validateRecurringSchedule(schedule models.RecurringSchedule) error {
 	if strings.TrimSpace(schedule.Description) == "" {
 		return fmt.Errorf("recurring description is required")
 	}
@@ -94,34 +121,44 @@ func (r *Repository) SaveRecurringSchedule(schedule models.RecurringSchedule) er
 	if schedule.Frequency != "weekly" && schedule.Frequency != "monthly" && schedule.Frequency != "yearly" {
 		return fmt.Errorf("unsupported recurring frequency: %s", schedule.Frequency)
 	}
-	if err := r.validateActiveCategory(schedule.Category, 0); err != nil {
-		return err
-	}
-
-	_, err = r.db.Exec(`
-		INSERT INTO recurring_schedules (
-			uuid, description, amount_cents, start_date, end_date, frequency,
-			category, subcategory, payment_method, tags, is_paid, active
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
-	`, schedule.UUID, strings.TrimSpace(schedule.Description), schedule.AmountCents,
-		schedule.StartDate, schedule.EndDate, schedule.Frequency, schedule.Category,
-		strings.TrimSpace(schedule.Subcategory), strings.TrimSpace(schedule.PaymentMethod),
-		strings.TrimSpace(schedule.Tags), schedule.IsPaid)
-	if err != nil {
-		return fmt.Errorf("error saving recurring schedule: %w", err)
+	if schedule.GenerateFrom != "" {
+		if _, err := time.Parse("2006-01-02", schedule.GenerateFrom); err != nil {
+			return fmt.Errorf("invalid recurring generation start date: %w", err)
+		}
 	}
 	return nil
 }
 
+const recurringScheduleColumns = `uuid, description, amount_cents, start_date, end_date, frequency,
+	category, subcategory, payment_method, tags, is_paid, active, generate_from`
+
+func scanRecurringSchedule(row interface{ Scan(...any) error }) (models.RecurringSchedule, error) {
+	var schedule models.RecurringSchedule
+	err := row.Scan(
+		&schedule.UUID, &schedule.Description, &schedule.AmountCents,
+		&schedule.StartDate, &schedule.EndDate, &schedule.Frequency,
+		&schedule.Category, &schedule.Subcategory, &schedule.PaymentMethod,
+		&schedule.Tags, &schedule.IsPaid, &schedule.Active, &schedule.GenerateFrom,
+	)
+	return schedule, err
+}
+
 // GetRecurringSchedules returns active rules ordered by their first occurrence.
 func (r *Repository) GetRecurringSchedules() ([]models.RecurringSchedule, error) {
-	rows, err := r.db.Query(`
-		SELECT uuid, description, amount_cents, start_date, end_date, frequency,
-		       category, subcategory, payment_method, tags, is_paid, active
-		FROM recurring_schedules
-		WHERE active = 1
-		ORDER BY start_date, description;
-	`)
+	return listRecurringSchedules(r.db, false)
+}
+
+// ListRecurringSchedules includes stopped rules so they can be edited or reactivated.
+func (r *Repository) ListRecurringSchedules() ([]models.RecurringSchedule, error) {
+	return listRecurringSchedules(r.db, true)
+}
+
+func listRecurringSchedules(queryer rowsQueryer, includeStopped bool) ([]models.RecurringSchedule, error) {
+	rows, err := queryer.Query(`
+		SELECT `+recurringScheduleColumns+` FROM recurring_schedules
+		WHERE active = 1 OR ?
+		ORDER BY active DESC, start_date, description, uuid;
+	`, includeStopped)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching recurring schedules: %w", err)
 	}
@@ -129,13 +166,8 @@ func (r *Repository) GetRecurringSchedules() ([]models.RecurringSchedule, error)
 
 	schedules := []models.RecurringSchedule{}
 	for rows.Next() {
-		var schedule models.RecurringSchedule
-		if err := rows.Scan(
-			&schedule.UUID, &schedule.Description, &schedule.AmountCents,
-			&schedule.StartDate, &schedule.EndDate, &schedule.Frequency,
-			&schedule.Category, &schedule.Subcategory, &schedule.PaymentMethod,
-			&schedule.Tags, &schedule.IsPaid, &schedule.Active,
-		); err != nil {
+		schedule, err := scanRecurringSchedule(rows)
+		if err != nil {
 			return nil, fmt.Errorf("error scanning recurring schedule: %w", err)
 		}
 		schedules = append(schedules, schedule)
@@ -144,6 +176,101 @@ func (r *Repository) GetRecurringSchedules() ([]models.RecurringSchedule, error)
 		return nil, fmt.Errorf("error iterating recurring schedules: %w", err)
 	}
 	return schedules, nil
+}
+
+// UpdateRecurringSchedule edits a rule while preserving its UUID, status and generated transactions.
+func (r *Repository) UpdateRecurringSchedule(schedule models.RecurringSchedule, now time.Time) error {
+	return r.changeRecurringSchedule(schedule.UUID, &schedule, now)
+}
+
+// ReactivateRecurringSchedule resumes generation without backfilling the stopped period.
+func (r *Repository) ReactivateRecurringSchedule(scheduleUUID string, now time.Time) error {
+	return r.changeRecurringSchedule(scheduleUUID, nil, now)
+}
+
+// A nil edit resumes the stored rule. The change and new occurrences are committed together.
+func (r *Repository) changeRecurringSchedule(scheduleUUID string, edit *models.RecurringSchedule, now time.Time) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting recurring rule change: %w", err)
+	}
+	defer tx.Rollback()
+
+	stored, err := scanRecurringSchedule(tx.QueryRow(
+		"SELECT "+recurringScheduleColumns+" FROM recurring_schedules WHERE uuid = ?;", scheduleUUID,
+	))
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("recurring rule not found")
+	}
+	if err != nil {
+		return fmt.Errorf("error reading recurring rule: %w", err)
+	}
+	if edit == nil && stored.Active {
+		return nil
+	}
+
+	schedule := stored
+	if edit == nil {
+		schedule.Active = true
+	} else {
+		schedule = *edit
+		schedule.Active = stored.Active
+		schedule.GenerateFrom = stored.GenerateFrom
+		trimRecurringScheduleText(&schedule)
+	}
+	if err := validateRecurringSchedule(schedule); err != nil {
+		return err
+	}
+	if err := validateActiveCategory(tx, schedule.Category, 0); err != nil {
+		return err
+	}
+	if schedule.Active {
+		schedule.GenerateFrom, err = nextGenerationStart(tx, schedule, now)
+		if err != nil {
+			return err
+		}
+		if edit == nil && schedule.EndDate != "" && schedule.EndDate < schedule.GenerateFrom {
+			return fmt.Errorf("extend the end date before reactivating this rule")
+		}
+	}
+	if _, err := tx.Exec(`
+		UPDATE recurring_schedules
+		SET description = ?, amount_cents = ?, start_date = ?, end_date = ?, frequency = ?,
+		    category = ?, subcategory = ?, payment_method = ?, tags = ?, is_paid = ?, active = ?, generate_from = ?
+		WHERE uuid = ?;
+	`, schedule.Description, schedule.AmountCents, schedule.StartDate, schedule.EndDate,
+		schedule.Frequency, schedule.Category, schedule.Subcategory, schedule.PaymentMethod, schedule.Tags, schedule.IsPaid,
+		schedule.Active, schedule.GenerateFrom, schedule.UUID); err != nil {
+		return fmt.Errorf("error updating recurring rule: %w", err)
+	}
+	if schedule.Active {
+		lastDay := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+		if _, err := generateScheduleOccurrences(tx, schedule, lastDay); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error committing recurring rule change: %w", err)
+	}
+	return nil
+}
+
+func nextGenerationStart(tx *sql.Tx, schedule models.RecurringSchedule, now time.Time) (string, error) {
+	start := max(schedule.GenerateFrom, now.Format("2006-01-02"))
+	var lastOccurrence string
+	if err := tx.QueryRow(
+		"SELECT COALESCE(MAX(occurrence_date), '') FROM transactions WHERE recurrence_id = ?;", schedule.UUID,
+	).Scan(&lastOccurrence); err != nil {
+		return "", fmt.Errorf("error reading latest generated occurrence: %w", err)
+	}
+	if lastOccurrence >= start {
+		date, err := time.Parse("2006-01-02", lastOccurrence)
+		if err != nil {
+			return "", fmt.Errorf("invalid last recurring occurrence: %w", err)
+		}
+		start = date.AddDate(0, 0, 1).Format("2006-01-02")
+	}
+	return start, nil
 }
 
 // SoftDeleteRecurringSchedule stops future generation without changing past occurrences.
@@ -165,57 +292,83 @@ func (r *Repository) GenerateRecurringTransactions(throughDate string) (int, err
 	if err != nil {
 		return 0, fmt.Errorf("invalid recurring generation date: %w", err)
 	}
-	schedules, err := r.GetRecurringSchedules()
-	if err != nil {
-		return 0, err
-	}
-
 	tx, err := r.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("error starting recurring generation: %w", err)
 	}
 	defer tx.Rollback()
+	schedules, err := listRecurringSchedules(tx, false)
+	if err != nil {
+		return 0, err
+	}
 	generatedCount := 0
 	for _, schedule := range schedules {
-		start, _ := time.Parse("2006-01-02", schedule.StartDate)
-		var end time.Time
-		if schedule.EndDate != "" {
-			end, _ = time.Parse("2006-01-02", schedule.EndDate)
+		count, err := generateScheduleOccurrences(tx, schedule, through)
+		if err != nil {
+			return 0, err
 		}
-		for occurrenceIndex := 0; occurrenceIndex < 10000; occurrenceIndex++ {
-			occurrence := recurringOccurrence(start, schedule.Frequency, occurrenceIndex)
-			if occurrence.After(through) || (!end.IsZero() && occurrence.After(end)) {
-				break
-			}
-			occurrenceDate := occurrence.Format("2006-01-02")
-			frequencyTitle := map[string]string{
-				"weekly": "Weekly", "monthly": "Monthly", "yearly": "Yearly",
-			}[schedule.Frequency]
-			if frequencyTitle == "" {
-				return 0, fmt.Errorf("recurring schedule %s has an unsupported frequency", schedule.UUID)
-			}
-			installmentLabel := "Recurring: " + frequencyTitle
-			result, err := tx.Exec(`
-				INSERT OR IGNORE INTO transactions (
-					uuid, description, amount_cents, date, category, subcategory,
-					payment_method, installments, tags, is_paid, reconciled,
-					recurrence_id, occurrence_date, active
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1);
-			`, uuid.New(), schedule.Description, schedule.AmountCents, occurrenceDate,
-				schedule.Category, schedule.Subcategory, schedule.PaymentMethod,
-				installmentLabel, schedule.Tags, schedule.IsPaid, schedule.UUID, occurrenceDate)
-			if err != nil {
-				return 0, fmt.Errorf("error generating recurring occurrence: %w", err)
-			}
-			rowsAffected, err := result.RowsAffected()
-			if err != nil {
-				return 0, fmt.Errorf("error verifying recurring occurrence: %w", err)
-			}
-			generatedCount += int(rowsAffected)
-		}
+		generatedCount += count
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("error committing recurring generation: %w", err)
+	}
+	return generatedCount, nil
+}
+
+func generateScheduleOccurrences(tx *sql.Tx, schedule models.RecurringSchedule, through time.Time) (int, error) {
+	start, err := time.Parse("2006-01-02", schedule.StartDate)
+	if err != nil {
+		return 0, fmt.Errorf("invalid recurring start date: %w", err)
+	}
+	if schedule.EndDate != "" {
+		end, err := time.Parse("2006-01-02", schedule.EndDate)
+		if err != nil {
+			return 0, fmt.Errorf("invalid recurring end date: %w", err)
+		}
+		if end.Before(through) {
+			through = end
+		}
+	}
+	var generateFrom time.Time
+	if schedule.GenerateFrom != "" {
+		generateFrom, err = time.Parse("2006-01-02", schedule.GenerateFrom)
+		if err != nil {
+			return 0, fmt.Errorf("invalid recurring generation start date: %w", err)
+		}
+	}
+	frequencyTitle := map[string]string{"weekly": "Weekly", "monthly": "Monthly", "yearly": "Yearly"}[schedule.Frequency]
+	if frequencyTitle == "" {
+		return 0, fmt.Errorf("recurring schedule %s has an unsupported frequency", schedule.UUID)
+	}
+
+	generatedCount := 0
+	for occurrenceIndex := 0; occurrenceIndex < 10000; occurrenceIndex++ {
+		occurrence := recurringOccurrence(start, schedule.Frequency, occurrenceIndex)
+		if occurrence.After(through) {
+			break
+		}
+		if schedule.GenerateFrom != "" && occurrence.Before(generateFrom) {
+			continue
+		}
+		occurrenceDate := occurrence.Format("2006-01-02")
+		result, err := tx.Exec(`
+			INSERT INTO transactions (
+				uuid, description, amount_cents, date, category, subcategory,
+				payment_method, installments, tags, is_paid, reconciled,
+				recurrence_id, occurrence_date, active
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1)
+			ON CONFLICT(recurrence_id, occurrence_date) WHERE recurrence_id != '' DO NOTHING;
+		`, uuid.New(), schedule.Description, schedule.AmountCents, occurrenceDate,
+			schedule.Category, schedule.Subcategory, schedule.PaymentMethod, "Recurring: "+frequencyTitle,
+			schedule.Tags, schedule.IsPaid, schedule.UUID, occurrenceDate)
+		if err != nil {
+			return 0, fmt.Errorf("error generating recurring occurrence: %w", err)
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("error verifying recurring occurrence: %w", err)
+		}
+		generatedCount += int(rowsAffected)
 	}
 	return generatedCount, nil
 }
@@ -228,7 +381,7 @@ func (r *Repository) SaveBudget(month string, category string, limitCents int64)
 	if err := validateAmountCents(limitCents); err != nil {
 		return fmt.Errorf("invalid budget limit: %w", err)
 	}
-	if err := r.validateActiveCategory(category, -1); err != nil {
+	if err := validateActiveCategory(r.db, category, -1); err != nil {
 		return err
 	}
 	_, err := r.db.Exec(`
@@ -301,9 +454,9 @@ func (r *Repository) GetBudgetSummaries(month string) ([]models.BudgetSummary, e
 	return summaries, nil
 }
 
-func (r *Repository) validateActiveCategory(category string, expectedType int) error {
+func validateActiveCategory(queryer interface{ QueryRow(string, ...any) *sql.Row }, category string, expectedType int) error {
 	var categoryType int
-	if err := r.db.QueryRow(
+	if err := queryer.QueryRow(
 		"SELECT type FROM categories WHERE name = ? AND active = 1;",
 		strings.TrimSpace(category),
 	).Scan(&categoryType); err != nil {

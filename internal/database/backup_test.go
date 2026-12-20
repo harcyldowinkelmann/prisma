@@ -28,6 +28,22 @@ func TestBackupRoundTripPreservesAllData(t *testing.T) {
 	}
 }
 
+func TestRestoreVersionOneBackupWithoutRecurringCutoff(t *testing.T) {
+	repo := newTestRepository(t)
+	createdAt := time.Date(2026, time.August, 31, 14, 30, 0, 0, time.UTC)
+	legacy := completeTestBackup(createdAt)
+	legacy.FormatVersion = 1
+	legacy.RecurringSchedules[0].GenerateFrom = ""
+	if err := repo.RestoreBackup(cloneTestBackup(t, legacy)); err != nil {
+		t.Fatalf("restore version one backup: %v", err)
+	}
+	got, err := repo.BuildBackup(createdAt)
+	legacy.FormatVersion = models.BackupFormatVersion
+	if err != nil || !reflect.DeepEqual(got, legacy) {
+		t.Fatalf("legacy backup changed during restore: %#v, %v", got, err)
+	}
+}
+
 func TestRestoreBackupRejectsInvalidDataWithoutChanges(t *testing.T) {
 	repo := newTestRepository(t)
 	createdAt := time.Date(2026, time.August, 31, 15, 0, 0, 0, time.UTC)
@@ -62,6 +78,12 @@ func TestRestoreBackupRejectsInvalidDataWithoutChanges(t *testing.T) {
 			name: "duplicate statement fingerprint",
 			change: func(backup *models.BackupData) {
 				backup.Transactions[1].ImportFingerprint = backup.Transactions[0].ImportFingerprint
+			},
+		},
+		{
+			name: "invalid recurring generation cutoff",
+			change: func(backup *models.BackupData) {
+				backup.RecurringSchedules[0].GenerateFrom = "2026-99-12"
 			},
 		},
 	}
@@ -210,7 +232,7 @@ func completeTestBackup(createdAt time.Time) models.BackupData {
 				UUID: recurrenceID, Description: "Archived rent", AmountCents: 99901,
 				StartDate: "2026-08-15", EndDate: "2027-08-15", Frequency: "monthly",
 				Category: "Fixed Expenses", Subcategory: "Housing", PaymentMethod: "Credit Card",
-				Tags: "Home", IsPaid: false, Active: false,
+				Tags: "Home", IsPaid: false, Active: false, GenerateFrom: "2026-09-01",
 			},
 		},
 		Budgets: []models.BackupBudget{

@@ -90,21 +90,15 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 	}
 
 	recurringRows, err := tx.Query(`
-		SELECT uuid, description, amount_cents, start_date, end_date, frequency,
-		       category, subcategory, payment_method, tags, is_paid, active
+		SELECT ` + recurringScheduleColumns + `
 		FROM recurring_schedules ORDER BY start_date, uuid;
 	`)
 	if err != nil {
 		return backup, fmt.Errorf("error reading recurring schedules for backup: %w", err)
 	}
 	for recurringRows.Next() {
-		var schedule models.RecurringSchedule
-		if err := recurringRows.Scan(
-			&schedule.UUID, &schedule.Description, &schedule.AmountCents,
-			&schedule.StartDate, &schedule.EndDate, &schedule.Frequency,
-			&schedule.Category, &schedule.Subcategory, &schedule.PaymentMethod,
-			&schedule.Tags, &schedule.IsPaid, &schedule.Active,
-		); err != nil {
+		schedule, err := scanRecurringSchedule(recurringRows)
+		if err != nil {
 			recurringRows.Close()
 			return backup, fmt.Errorf("error scanning recurring schedule backup: %w", err)
 		}
@@ -194,14 +188,12 @@ func (r *Repository) RestoreBackup(backup models.BackupData) error {
 	}
 	for _, schedule := range backup.RecurringSchedules {
 		if _, err := tx.Exec(`
-			INSERT INTO recurring_schedules (
-				uuid, description, amount_cents, start_date, end_date, frequency,
-				category, subcategory, payment_method, tags, is_paid, active
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			INSERT INTO recurring_schedules (`+recurringScheduleColumns+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 		`, schedule.UUID, schedule.Description, schedule.AmountCents,
 			schedule.StartDate, schedule.EndDate, schedule.Frequency,
 			schedule.Category, schedule.Subcategory, schedule.PaymentMethod,
-			schedule.Tags, schedule.IsPaid, schedule.Active); err != nil {
+			schedule.Tags, schedule.IsPaid, schedule.Active, schedule.GenerateFrom); err != nil {
 			return fmt.Errorf("error restoring recurring schedule %q: %w", schedule.Description, err)
 		}
 	}
@@ -301,11 +293,11 @@ func (r *Repository) BuildTransactionsCSV() ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-type backupRowsQueryer interface {
+type rowsQueryer interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-func getAllBackupItems(queryer backupRowsQueryer, tableName string) ([]models.SettingItem, error) {
+func getAllBackupItems(queryer rowsQueryer, tableName string) ([]models.SettingItem, error) {
 	allowedTables := map[string]bool{"subcategories": true, "payment_methods": true, "tags": true}
 	if !allowedTables[tableName] {
 		return nil, fmt.Errorf("invalid backup table: %s", tableName)
@@ -346,7 +338,7 @@ func closeRows(rows rowsCloser, label string) error {
 }
 
 func validateBackup(backup models.BackupData) error {
-	if backup.FormatVersion != models.BackupFormatVersion {
+	if backup.FormatVersion < 1 || backup.FormatVersion > models.BackupFormatVersion {
 		return fmt.Errorf("unsupported backup format version: %d", backup.FormatVersion)
 	}
 	if _, err := time.Parse(time.RFC3339, backup.CreatedAt); err != nil {
@@ -432,24 +424,8 @@ func validateBackup(backup models.BackupData) error {
 		if err := validateBackupUUID(schedule.UUID, scheduleIDs, "recurring schedule"); err != nil {
 			return err
 		}
-		if strings.TrimSpace(schedule.Description) == "" {
-			return fmt.Errorf("backup contains a recurring schedule without a description")
-		}
-		if err := validateAmountCents(schedule.AmountCents); err != nil {
-			return fmt.Errorf("recurring schedule %q has an invalid amount: %w", schedule.Description, err)
-		}
-		start, err := time.Parse("2006-01-02", schedule.StartDate)
-		if err != nil {
-			return fmt.Errorf("recurring schedule %q has an invalid start date", schedule.Description)
-		}
-		if schedule.EndDate != "" {
-			end, err := time.Parse("2006-01-02", schedule.EndDate)
-			if err != nil || end.Before(start) {
-				return fmt.Errorf("recurring schedule %q has an invalid end date", schedule.Description)
-			}
-		}
-		if schedule.Frequency != "weekly" && schedule.Frequency != "monthly" && schedule.Frequency != "yearly" {
-			return fmt.Errorf("recurring schedule %q has an invalid frequency", schedule.Description)
+		if err := validateRecurringSchedule(schedule); err != nil {
+			return fmt.Errorf("invalid recurring schedule %q in backup: %w", schedule.Description, err)
 		}
 		if categoryTypes[schedule.Category] == 0 {
 			return fmt.Errorf("recurring schedule %q references an unknown category", schedule.Description)

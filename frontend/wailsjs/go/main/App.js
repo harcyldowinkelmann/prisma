@@ -86,6 +86,10 @@ export function PreviewStatementCSV(arg1, arg2) {
   return window['go']['main']['App']['PreviewStatementCSV'](arg1, arg2);
 }
 
+export function ReactivateRecurringSchedule(arg1) {
+  return window['go']['main']['App']['ReactivateRecurringSchedule'](arg1);
+}
+
 export function RestoreBackup() {
   return window['go']['main']['App']['RestoreBackup']();
 }
@@ -132,6 +136,10 @@ export function StopRecurringSchedule(arg1) {
 
 export function UpdateCategory(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateCategory'](arg1, arg2, arg3);
+}
+
+export function UpdateRecurringSchedule(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+  return window['go']['main']['App']['UpdateRecurringSchedule'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
 }
 
 export function UpdateSetting(arg1, arg2, arg3) {

@@ -137,7 +137,8 @@ func (r *Repository) initTables() error {
 			start_date TEXT NOT NULL, end_date TEXT NOT NULL DEFAULT '', frequency TEXT NOT NULL,
 			category TEXT NOT NULL, subcategory TEXT NOT NULL DEFAULT '',
 			payment_method TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '',
-			is_paid INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1
+			is_paid INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+			generate_from TEXT NOT NULL DEFAULT ''
 		);`,
 		`CREATE TABLE IF NOT EXISTS budgets (
 			uuid TEXT PRIMARY KEY, month TEXT NOT NULL, category TEXT NOT NULL,
@@ -147,6 +148,15 @@ func (r *Repository) initTables() error {
 	for _, q := range settingsQueries {
 		if _, err := r.db.Exec(q); err != nil {
 			return err
+		}
+	}
+	var hasGenerationStart bool
+	if err := r.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('recurring_schedules') WHERE name = 'generate_from');`).Scan(&hasGenerationStart); err != nil {
+		return fmt.Errorf("error inspecting recurring schedule schema: %w", err)
+	}
+	if !hasGenerationStart {
+		if _, err := r.db.Exec(`ALTER TABLE recurring_schedules ADD COLUMN generate_from TEXT NOT NULL DEFAULT '';`); err != nil {
+			return fmt.Errorf("error adding recurring generation start date: %w", err)
 		}
 	}
 

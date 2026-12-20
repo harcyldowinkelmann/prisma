@@ -44,6 +44,8 @@ export function InspectStatementCSV(arg1:string,arg2:string,arg3:boolean):Promis
 
 export function PreviewStatementCSV(arg1:string,arg2:models.StatementParseOptions):Promise<models.StatementPreview>;
 
+export function ReactivateRecurringSchedule(arg1:string):Promise<void>;
+
 export function RestoreBackup():Promise<string>;
 
 export function RestoreTransaction(arg1:string):Promise<string>;
@@ -67,6 +69,8 @@ export function SoftDeleteTransaction(arg1:string):Promise<string>;
 export function StopRecurringSchedule(arg1:string):Promise<void>;
 
 export function UpdateCategory(arg1:string,arg2:string,arg3:number):Promise<void>;
+
+export function UpdateRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:string,arg10:string,arg11:boolean):Promise<void>;
 
 export function UpdateSetting(arg1:string,arg2:string,arg3:string):Promise<void>;
 

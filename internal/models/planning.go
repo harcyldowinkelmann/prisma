@@ -14,6 +14,7 @@ type RecurringSchedule struct {
 	Tags          string `json:"tags"`
 	IsPaid        bool   `json:"is_paid"`
 	Active        bool   `json:"active"`
+	GenerateFrom  string `json:"generate_from,omitempty"`
 }
 
 // BudgetSummary compares a monthly category limit with active expenses.

@@ -471,15 +471,11 @@ func (a *App) ImportStatementRows(entries []models.StatementEntry, options model
 
 // AddRecurringSchedule stores a rule and generates its occurrences through the current month.
 func (a *App) AddRecurringSchedule(description string, amount string, startDate string, endDate string, frequency string, category string, subcategory string, paymentMethod string, tags string, isPaid bool) error {
-	amountCents, err := parseAmountToCents(amount)
+	schedule, err := recurringScheduleFromInput(description, amount, startDate, endDate, frequency, category, subcategory, paymentMethod, tags, isPaid)
 	if err != nil {
 		return err
 	}
-	schedule := models.RecurringSchedule{
-		UUID: uuid.New().String(), Description: description, AmountCents: amountCents,
-		StartDate: startDate, EndDate: endDate, Frequency: frequency, Category: category,
-		Subcategory: subcategory, PaymentMethod: paymentMethod, Tags: tags, IsPaid: isPaid, Active: true,
-	}
+	schedule.UUID = uuid.New().String()
 	if err := a.db.SaveRecurringSchedule(schedule); err != nil {
 		return err
 	}
@@ -490,8 +486,39 @@ func (a *App) AddRecurringSchedule(description string, amount string, startDate 
 	return nil
 }
 
+func recurringScheduleFromInput(description, amount, startDate, endDate, frequency, category, subcategory, paymentMethod, tags string, isPaid bool) (models.RecurringSchedule, error) {
+	amountCents, err := parseAmountToCents(amount)
+	if err != nil {
+		return models.RecurringSchedule{}, err
+	}
+	return models.RecurringSchedule{
+		Description: description, AmountCents: amountCents, StartDate: startDate, EndDate: endDate,
+		Frequency: frequency, Category: category, Subcategory: subcategory,
+		PaymentMethod: paymentMethod, Tags: tags, IsPaid: isPaid,
+	}, nil
+}
+
 func (a *App) GetRecurringSchedules() ([]models.RecurringSchedule, error) {
-	return a.db.GetRecurringSchedules()
+	return a.db.ListRecurringSchedules()
+}
+
+func (a *App) UpdateRecurringSchedule(scheduleUUID, description, amount, startDate, endDate, frequency, category, subcategory, paymentMethod, tags string, isPaid bool) error {
+	if _, err := uuid.Parse(scheduleUUID); err != nil {
+		return fmt.Errorf("invalid recurring schedule UUID: %w", err)
+	}
+	schedule, err := recurringScheduleFromInput(description, amount, startDate, endDate, frequency, category, subcategory, paymentMethod, tags, isPaid)
+	if err != nil {
+		return err
+	}
+	schedule.UUID = scheduleUUID
+	return a.db.UpdateRecurringSchedule(schedule, time.Now())
+}
+
+func (a *App) ReactivateRecurringSchedule(scheduleUUID string) error {
+	if _, err := uuid.Parse(scheduleUUID); err != nil {
+		return fmt.Errorf("invalid recurring schedule UUID: %w", err)
+	}
+	return a.db.ReactivateRecurringSchedule(scheduleUUID, time.Now())
 }
 
 func (a *App) StopRecurringSchedule(scheduleUUID string) error {

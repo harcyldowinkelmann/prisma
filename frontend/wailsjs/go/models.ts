@@ -121,6 +121,7 @@ export namespace models {
 	    tags: string;
 	    is_paid: boolean;
 	    active: boolean;
+	    generate_from?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new RecurringSchedule(source);
@@ -140,6 +141,7 @@ export namespace models {
 	        this.tags = source["tags"];
 	        this.is_paid = source["is_paid"];
 	        this.active = source["active"];
+	        this.generate_from = source["generate_from"];
 	    }
 	}
 	export class ReportGroup {
