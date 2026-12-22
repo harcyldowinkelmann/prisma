@@ -1,5 +1,11 @@
 package models
 
+// InstallmentPlan groups the transactions created by one installment purchase.
+type InstallmentPlan struct {
+	ID           string        `json:"id"`
+	Installments []Transaction `json:"installments"`
+}
+
 // RecurringSchedule defines transactions generated on a fixed cadence.
 type RecurringSchedule struct {
 	UUID          string `json:"uuid"`

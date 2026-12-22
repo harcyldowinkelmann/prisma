@@ -19,7 +19,7 @@
     >
       <v-card>
         <v-card-title>
-          {{ isEditing ? 'Edit Transaction' : 'New Transaction' }}
+          {{ editInstallment ? 'Edit Installment' : (isEditing ? 'Edit Transaction' : 'New Transaction') }}
         </v-card-title>
 
         <v-card-text>
@@ -75,6 +75,7 @@
                       v-model="form.date"
                       label="Date"
                       type="date"
+                      :min="editInstallment ? firstFutureDate() : undefined"
                       variant="outlined"
                     ></v-text-field>
                   </template>
@@ -126,7 +127,7 @@
                 <v-text-field
                   v-else
                   v-model="form.installments"
-                  label="Installment or Recurrence"
+                  :label="editInstallment ? 'Installment' : 'Installment or Recurrence'"
                   variant="outlined"
                   readonly
                 ></v-text-field>
@@ -148,7 +149,7 @@
                 </v-tooltip>
               </v-col>
 
-              <v-col cols="12">
+              <v-col v-if="!editInstallment" cols="12">
                 <v-tooltip text="Check this if the transaction is already completed. Uncheck it if it is pending." location="top">
                   <template #activator="{ props: tooltipProps }">
                     <v-checkbox
@@ -180,18 +181,21 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import {
   GetCategories,
   GetSettings,
   SaveInstallmentTransactions,
+  UpdateFutureInstallment,
   UpdateTransaction,
 } from '../../wailsjs/go/main/App';
 import { centsToDecimalString, getCurrencySymbol } from '../utils/currency';
+import { formatLocalDate } from '../utils/month';
 
 const props = defineProps({
   modelValue: Boolean,
   category: String,
+  editInstallment: Boolean,
   currencyCode: {
     type: String,
     default: 'USD',
@@ -219,7 +223,7 @@ const loading = ref(false);
 const form = reactive({
   description: '',
   amount: '',
-  date: getLocalDate(),
+  date: formatLocalDate(),
   category: '',
   subcategory: '',
   paymentMethod: '',
@@ -264,7 +268,7 @@ function populateForm() {
 
   form.description = props.transaction.description || '';
   form.amount = centsToDecimalString(props.transaction.amount_cents);
-  form.date = props.transaction.date || getLocalDate();
+  form.date = props.transaction.date || formatLocalDate();
   form.category = props.transaction.category || props.category || '';
   form.subcategory = props.transaction.subcategory || '';
   form.paymentMethod = props.transaction.payment_method || '';
@@ -280,7 +284,7 @@ function populateForm() {
 function resetForm() {
   form.description = '';
   form.amount = '';
-  form.date = getLocalDate();
+  form.date = formatLocalDate();
   form.category = '';
   form.subcategory = '';
   form.paymentMethod = '';
@@ -290,12 +294,10 @@ function resetForm() {
   form.isPaid = true;
 }
 
-function getLocalDate() {
+function firstFutureDate() {
   const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  today.setDate(today.getDate() + 1);
+  return formatLocalDate(today);
 }
 
 function handleDialogChange(value) {
@@ -314,10 +316,15 @@ function showError(message) {
 }
 
 async function save() {
+  if (loading.value) return;
   const amount = String(form.amount || '').trim();
   const validAmount = /^(?:\d+|\d*\.\d{1,2})$/.test(amount) && !/^0*(?:\.0{1,2})?$/.test(amount);
   if (!form.description.trim() || !form.category || !form.date || !validAmount) {
     showError('Description, category, date, and a positive amount are required.');
+    return;
+  }
+  if (props.editInstallment && form.date < firstFutureDate()) {
+    showError('Choose an installment date after today.');
     return;
   }
 
@@ -325,7 +332,13 @@ async function save() {
   const tags = Array.isArray(form.tags) ? form.tags.join(', ') : String(form.tags || '');
 
   try {
-    if (isEditing.value) {
+    if (props.editInstallment) {
+      await UpdateFutureInstallment(
+        props.transaction.id,
+        form.description.trim(), amount, form.date, form.category,
+        form.subcategory || '', form.paymentMethod || '', tags,
+      );
+    } else if (isEditing.value) {
       await UpdateTransaction(
         props.transaction.id,
         form.description.trim(), amount, form.date, form.category,
@@ -344,16 +357,19 @@ async function save() {
     close();
   } catch (error) {
     console.error('Error saving transaction:', error);
-    showError(isEditing.value ? 'Could not update the transaction.' : 'Could not save the transaction.');
+    if (props.editInstallment) {
+      showError('Could not update the installment. ' + String(error));
+    } else {
+      showError(isEditing.value ? 'Could not update the transaction.' : 'Could not save the transaction.');
+    }
   } finally {
     loading.value = false;
   }
 }
 
-onMounted(loadSettings);
-watch(() => props.modelValue, async value => {
+watch(() => props.modelValue, value => {
   if (!value) return;
-  await loadSettings();
   populateForm();
-});
+  loadSettings();
+}, { immediate: true });
 </script>

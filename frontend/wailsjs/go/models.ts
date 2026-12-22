@@ -108,6 +108,20 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class InstallmentPlan {
+	    id: string;
+	    installments: Transaction[];
+
+	    static createFrom(source: any = {}) {
+	        return new InstallmentPlan(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.installments = source["installments"]?.map((installment: any) => Transaction.createFrom(installment));
+	    }
+	}
 	export class RecurringSchedule {
 	    uuid: string;
 	    description: string;

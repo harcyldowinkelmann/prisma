@@ -11,6 +11,7 @@
       <v-tabs v-model="activeSection" color="primary">
         <v-tab value="budgets">Monthly Budgets</v-tab>
         <v-tab value="recurring">Recurring Transactions</v-tab>
+        <v-tab value="installments">Installment Plans</v-tab>
       </v-tabs>
       <v-divider></v-divider>
 
@@ -298,6 +299,9 @@
             </v-table>
           </v-card-text>
         </v-window-item>
+        <v-window-item value="installments">
+          <InstallmentPlans :currency-code="currencyCode" :refresh-key="refreshKey" @data-changed="emit('data-changed')" />
+        </v-window-item>
       </v-window>
     </v-card>
   </v-container>
@@ -305,6 +309,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import InstallmentPlans from './InstallmentPlans.vue';
 import {
   AddRecurringSchedule,
   DeleteBudget,
