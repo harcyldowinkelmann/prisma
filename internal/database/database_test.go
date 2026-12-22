@@ -1328,6 +1328,135 @@ func TestChangingCategoryTypeResetsReconciliationAndRemovesBudget(t *testing.T) 
 	}
 }
 
+func TestSettingArchiveRestoreAndDuplicateErrors(t *testing.T) {
+	repo := newTestRepository(t)
+
+	foodID := uuid.New().String()
+	travelID := uuid.New().String()
+	if err := repo.SaveSetting("subcategories", models.SettingItem{UUID: foodID, Name: " Food ", Active: true}); err != nil {
+		t.Fatalf("save setting: %v", err)
+	}
+	if err := repo.SaveSetting("subcategories", models.SettingItem{UUID: travelID, Name: "Travel", Active: true}); err != nil {
+		t.Fatalf("save second setting: %v", err)
+	}
+
+	if err := repo.SaveSetting("subcategories", models.SettingItem{UUID: uuid.New().String(), Name: "Food", Active: true}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("expected duplicate active error, got: %v", err)
+	}
+
+	if err := repo.SoftDeleteSetting("subcategories", foodID); err != nil {
+		t.Fatalf("archive setting: %v", err)
+	}
+
+	active, err := repo.GetSettings("subcategories")
+	if err != nil || len(active) != 1 || active[0].UUID != travelID {
+		t.Fatalf("expected only Travel in active settings, got %#v, %v", active, err)
+	}
+	all, err := repo.ListSettings("subcategories")
+	if err != nil || len(all) != 2 || !all[0].Active || all[0].UUID != travelID || all[1].Active || all[1].UUID != foodID {
+		t.Fatalf("expected active then archived items in ListSettings, got %#v, %v", all, err)
+	}
+
+	if err := repo.SaveSetting("subcategories", models.SettingItem{UUID: uuid.New().String(), Name: "Food", Active: true}); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("expected archived conflict error on save, got: %v", err)
+	}
+	if err := repo.UpdateSetting("subcategories", models.SettingItem{UUID: travelID, Name: "Food"}); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("expected archived conflict error on update, got: %v", err)
+	}
+
+	if err := repo.RestoreSetting("subcategories", foodID); err != nil {
+		t.Fatalf("restore setting: %v", err)
+	}
+	if err := repo.RestoreSetting("subcategories", foodID); err == nil {
+		t.Fatal("expected restoring an active setting to fail")
+	}
+	active, err = repo.GetSettings("subcategories")
+	if err != nil || len(active) != 2 {
+		t.Fatalf("expected both items active after restore, got %#v, %v", active, err)
+	}
+}
+
+func TestCategoryArchiveRestoreAndDuplicateErrors(t *testing.T) {
+	repo := newTestRepository(t)
+
+	if err := repo.AddCategory(" Subscriptions ", -1); err != nil {
+		t.Fatalf("add category: %v", err)
+	}
+	if err := repo.AddCategory("Subscriptions", -1); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("expected duplicate active category error, got: %v", err)
+	}
+
+	categories, err := repo.GetCategories()
+	if err != nil {
+		t.Fatalf("get categories: %v", err)
+	}
+	var subsID, fixedID string
+	for _, cat := range categories {
+		if cat.Name == "Subscriptions" {
+			subsID = cat.UUID
+		}
+		if cat.Name == "Fixed Expenses" {
+			fixedID = cat.UUID
+		}
+	}
+	if subsID == "" || fixedID == "" {
+		t.Fatalf("expected Subscriptions and Fixed Expenses categories, got %#v", categories)
+	}
+
+	scheduleID := uuid.New().String()
+	if err := repo.SaveRecurringSchedule(models.RecurringSchedule{
+		UUID: scheduleID, Description: "Streaming", AmountCents: 2990,
+		StartDate: "2027-01-10", Frequency: "monthly", Category: "Subscriptions",
+	}); err != nil {
+		t.Fatalf("save recurring schedule: %v", err)
+	}
+
+	if err := repo.SoftDeleteCategory(subsID); err != nil {
+		t.Fatalf("archive category: %v", err)
+	}
+
+	active, err := repo.GetCategories()
+	if err != nil {
+		t.Fatalf("get active categories: %v", err)
+	}
+	for _, cat := range active {
+		if cat.UUID == subsID {
+			t.Fatalf("archived category should not appear in GetCategories: %#v", active)
+		}
+	}
+
+	all, err := repo.ListCategories()
+	if err != nil {
+		t.Fatalf("list categories: %v", err)
+	}
+	if len(all) != len(active)+1 || all[len(all)-1].UUID != subsID || all[len(all)-1].Active {
+		t.Fatalf("expected archived Subscriptions at end of ListCategories, got %#v", all)
+	}
+
+	if err := repo.AddCategory("Subscriptions", -1); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("expected archived conflict error on AddCategory, got: %v", err)
+	}
+	if err := repo.UpdateCategory(fixedID, "Subscriptions", -1); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("expected archived conflict error on UpdateCategory, got: %v", err)
+	}
+
+	if err := repo.RestoreCategory(subsID); err != nil {
+		t.Fatalf("restore category: %v", err)
+	}
+	if err := repo.RestoreCategory(subsID); err == nil {
+		t.Fatal("expected restoring an active category to fail")
+	}
+
+	active, err = repo.GetCategories()
+	if err != nil || len(active) != len(all) {
+		t.Fatalf("expected restored category in GetCategories, got %#v, %v", active, err)
+	}
+	schedules, err := repo.ListRecurringSchedules()
+	if err != nil || len(schedules) != 1 || schedules[0].Active {
+		t.Fatalf("expected stopped recurring schedule to remain stopped after category restore, got %#v, %v", schedules, err)
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

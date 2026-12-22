@@ -99,7 +99,9 @@
           <v-window-item value="settings" class="content-window-item">
             <Settings
               class="full-page-view"
+              :category-refresh-key="categoryRefreshKey"
               @currency-changed="onCurrencyChanged"
+              @columns-changed="onColumnsChanged"
               @data-restored="onDataRestored"
             />
           </v-window-item>

@@ -24,6 +24,8 @@ export function GetCurrencyCode():Promise<string>;
 
 export function GetFinancialMetrics(arg1:string,arg2:string):Promise<models.FinancialMetrics>;
 
+export function GetInstallmentPlans():Promise<Array<models.InstallmentPlan>>;
+
 export function GetNotificationsEnabled():Promise<boolean>;
 
 export function GetRecurringSchedules():Promise<Array<models.RecurringSchedule>>;
@@ -42,11 +44,19 @@ export function InactivateSetting(arg1:string,arg2:string):Promise<void>;
 
 export function InspectStatementCSV(arg1:string,arg2:string,arg3:boolean):Promise<models.StatementInspection>;
 
+export function ListCategories():Promise<Array<models.Category>>;
+
+export function ListSettings(arg1:string):Promise<Array<models.SettingItem>>;
+
 export function PreviewStatementCSV(arg1:string,arg2:models.StatementParseOptions):Promise<models.StatementPreview>;
 
 export function ReactivateRecurringSchedule(arg1:string):Promise<void>;
 
 export function RestoreBackup():Promise<string>;
+
+export function RestoreCategory(arg1:string):Promise<void>;
+
+export function RestoreSetting(arg1:string,arg2:string):Promise<void>;
 
 export function RestoreTransaction(arg1:string):Promise<string>;
 
@@ -69,6 +79,8 @@ export function SoftDeleteTransaction(arg1:string):Promise<string>;
 export function StopRecurringSchedule(arg1:string):Promise<void>;
 
 export function UpdateCategory(arg1:string,arg2:string,arg3:number):Promise<void>;
+
+export function UpdateFutureInstallment(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string):Promise<void>;
 
 export function UpdateRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:string,arg10:string,arg11:boolean):Promise<void>;
 

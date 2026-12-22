@@ -20,6 +20,9 @@ type Repository struct {
 	db *sql.DB
 }
 
+const transactionColumns = `uuid, description, amount_cents, date, category, subcategory,
+	payment_method, installments, tags, is_paid, reconciled, active`
+
 const (
 	notificationsEnabledSettingKey = "notifications_enabled"
 	currencyCodeSettingKey         = "currency_code"
@@ -794,7 +797,7 @@ func (r *Repository) SetTransactionReconciled(transactionUUID string, reconciled
 // Fetches active transactions based on optional filters
 func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]models.Transaction, error) {
 	var queryBuilder strings.Builder
-	queryBuilder.WriteString("SELECT uuid, description, amount_cents, date, category, subcategory, payment_method, installments, tags, is_paid, reconciled, active FROM transactions WHERE 1 = 1")
+	queryBuilder.WriteString("SELECT " + transactionColumns + " FROM transactions WHERE 1 = 1")
 
 	// args are the values for the '?' placeholders
 	var args []interface{}
@@ -1064,11 +1067,8 @@ func validateImportCategory(tx *sql.Tx, category string, expectedType int) error
 
 // Fetches an active Transaction by its UUID
 func (r *Repository) GetTransactionByID(uuid string) (models.Transaction, error) {
-	query := "SELECT uuid, description, amount_cents, date, category, subcategory, payment_method, installments, tags, is_paid, reconciled, active FROM transactions WHERE uuid = ? AND active = 1;"
-
-	var t models.Transaction
-
-	err := r.db.QueryRow(query, uuid).Scan(&t.UUID, &t.Description, &t.AmountCents, &t.Date, &t.Category, &t.Subcategory, &t.PaymentMethod, &t.Installments, &t.Tags, &t.IsPaid, &t.Reconciled, &t.Active)
+	query := "SELECT " + transactionColumns + " FROM transactions WHERE uuid = ? AND active = 1;"
+	t, err := scanTransaction(r.db.QueryRow(query, uuid))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return t, fmt.Errorf("no active transaction found with the UUID: %s", uuid)
@@ -1081,13 +1081,21 @@ func (r *Repository) GetTransactionByID(uuid string) (models.Transaction, error)
 
 // --- HELPER FUNCTIONS ---
 
+func scanTransaction(row interface{ Scan(...any) error }, extraFields ...any) (models.Transaction, error) {
+	var t models.Transaction
+	fields := []any{&t.UUID, &t.Description, &t.AmountCents, &t.Date, &t.Category, &t.Subcategory,
+		&t.PaymentMethod, &t.Installments, &t.Tags, &t.IsPaid, &t.Reconciled, &t.Active}
+	err := row.Scan(append(fields, extraFields...)...)
+	return t, err
+}
+
 // scanTransactions (Helper)
 func (r *Repository) scanTransactions(rows *sql.Rows) ([]models.Transaction, error) {
 	var transactions []models.Transaction
 
 	for rows.Next() {
-		var t models.Transaction
-		if err := rows.Scan(&t.UUID, &t.Description, &t.AmountCents, &t.Date, &t.Category, &t.Subcategory, &t.PaymentMethod, &t.Installments, &t.Tags, &t.IsPaid, &t.Reconciled, &t.Active); err != nil {
+		t, err := scanTransaction(rows)
+		if err != nil {
 			return nil, fmt.Errorf("error scanning row: %w", err)
 		}
 		transactions = append(transactions, t)
@@ -1214,20 +1222,36 @@ func (r *Repository) SetCurrencyCode(currencyCode string) error {
 
 // --- SETTINGS CRUD ---
 
-func (r *Repository) GetSettings(tableName string) ([]models.SettingItem, error) {
+func validateSettingsTable(tableName string) error {
 	allowedTables := map[string]bool{"subcategories": true, "payment_methods": true, "tags": true}
 	if !allowedTables[tableName] {
-		return nil, fmt.Errorf("invalid table name: %s", tableName)
+		return fmt.Errorf("invalid table name: %s", tableName)
+	}
+	return nil
+}
+
+func (r *Repository) GetSettings(tableName string) ([]models.SettingItem, error) {
+	return r.listSettings(tableName, false)
+}
+
+// ListSettings returns active and archived items so archived entries can be restored.
+func (r *Repository) ListSettings(tableName string) ([]models.SettingItem, error) {
+	return r.listSettings(tableName, true)
+}
+
+func (r *Repository) listSettings(tableName string, includeArchived bool) ([]models.SettingItem, error) {
+	if err := validateSettingsTable(tableName); err != nil {
+		return nil, err
 	}
 
-	query := fmt.Sprintf("SELECT uuid, name, active FROM %s WHERE active = 1 ORDER BY name ASC;", tableName)
-	rows, err := r.db.Query(query)
+	query := fmt.Sprintf("SELECT uuid, name, active FROM %s WHERE active = 1 OR ? ORDER BY active DESC, name ASC;", tableName)
+	rows, err := r.db.Query(query, includeArchived)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching %s: %w", tableName, err)
 	}
 	defer rows.Close()
 
-	var items []models.SettingItem
+	items := []models.SettingItem{}
 	for rows.Next() {
 		var item models.SettingItem
 		var activeInt int
@@ -1245,10 +1269,32 @@ func (r *Repository) GetSettings(tableName string) ([]models.SettingItem, error)
 	return items, nil
 }
 
+func checkSettingNameConflict(queryer interface{ QueryRow(string, ...any) *sql.Row }, tableName string, name string, excludeUUID string) error {
+	var existingActive int
+	query := fmt.Sprintf("SELECT active FROM %s WHERE name = ? AND uuid != ?;", tableName)
+	err := queryer.QueryRow(query, name, excludeUUID).Scan(&existingActive)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("error checking existing %s: %w", tableName, err)
+	}
+	if existingActive == 0 {
+		return fmt.Errorf("%q is archived; restore it instead of creating a duplicate", name)
+	}
+	return fmt.Errorf("%q already exists", name)
+}
+
 func (r *Repository) SaveSetting(tableName string, item models.SettingItem) error {
-	allowedTables := map[string]bool{"subcategories": true, "payment_methods": true, "tags": true}
-	if !allowedTables[tableName] {
-		return fmt.Errorf("invalid table name: %s", tableName)
+	if err := validateSettingsTable(tableName); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(item.Name)
+	if name == "" {
+		return fmt.Errorf("name is required")
+	}
+	if err := checkSettingNameConflict(r.db, tableName, name, ""); err != nil {
+		return err
 	}
 
 	activeInt := 0
@@ -1257,7 +1303,7 @@ func (r *Repository) SaveSetting(tableName string, item models.SettingItem) erro
 	}
 
 	query := fmt.Sprintf("INSERT INTO %s (uuid, name, active) VALUES (?, ?, ?);", tableName)
-	_, err := r.db.Exec(query, item.UUID, item.Name, activeInt)
+	_, err := r.db.Exec(query, item.UUID, name, activeInt)
 	if err != nil {
 		return fmt.Errorf("error inserting into %s: %w", tableName, err)
 	}
@@ -1265,31 +1311,36 @@ func (r *Repository) SaveSetting(tableName string, item models.SettingItem) erro
 }
 
 func (r *Repository) UpdateSetting(tableName string, item models.SettingItem) error {
-	allowedTables := map[string]bool{"subcategories": true, "payment_methods": true, "tags": true}
-	if !allowedTables[tableName] {
-		return fmt.Errorf("invalid table name: %s", tableName)
+	if err := validateSettingsTable(tableName); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(item.Name)
+	if name == "" {
+		return fmt.Errorf("name is required")
+	}
+	if err := checkSettingNameConflict(r.db, tableName, name, item.UUID); err != nil {
+		return err
 	}
 
-	query := fmt.Sprintf("UPDATE %s SET name = ? WHERE uuid = ?;", tableName)
-	res, err := r.db.Exec(query, item.Name, item.UUID)
+	query := fmt.Sprintf("UPDATE %s SET name = ? WHERE uuid = ? AND active = 1;", tableName)
+	res, err := r.db.Exec(query, name, item.UUID)
 	if err != nil {
 		return fmt.Errorf("error updating %s: %w", tableName, err)
 	}
 
 	rowsAffected, err := res.RowsAffected()
 	if err != nil || rowsAffected == 0 {
-		return fmt.Errorf("error verifying affected rows or no item found")
+		return fmt.Errorf("no active item found in %s with UUID: %s", tableName, item.UUID)
 	}
 	return nil
 }
 
 func (r *Repository) SoftDeleteSetting(tableName string, uuid string) error {
-	allowedTables := map[string]bool{"subcategories": true, "payment_methods": true, "tags": true}
-	if !allowedTables[tableName] {
-		return fmt.Errorf("invalid table name: %s", tableName)
+	if err := validateSettingsTable(tableName); err != nil {
+		return err
 	}
 
-	query := fmt.Sprintf("UPDATE %s SET active = 0 WHERE uuid = ?;", tableName)
+	query := fmt.Sprintf("UPDATE %s SET active = 0 WHERE uuid = ? AND active = 1;", tableName)
 	res, err := r.db.Exec(query, uuid)
 	if err != nil {
 		return fmt.Errorf("error executing soft delete on %s: %w", tableName, err)
@@ -1297,15 +1348,59 @@ func (r *Repository) SoftDeleteSetting(tableName string, uuid string) error {
 
 	rowsAffected, err := res.RowsAffected()
 	if err != nil || rowsAffected == 0 {
-		return fmt.Errorf("error verifying affected rows or no item found")
+		return fmt.Errorf("no active item found in %s with UUID: %s", tableName, uuid)
+	}
+	return nil
+}
+
+// RestoreSetting makes an archived setting item active again.
+func (r *Repository) RestoreSetting(tableName string, uuid string) error {
+	if err := validateSettingsTable(tableName); err != nil {
+		return err
+	}
+
+	query := fmt.Sprintf("UPDATE %s SET active = 1 WHERE uuid = ? AND active = 0;", tableName)
+	res, err := r.db.Exec(query, uuid)
+	if err != nil {
+		return fmt.Errorf("error restoring item in %s: %w", tableName, err)
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil || rowsAffected == 0 {
+		return fmt.Errorf("no archived item found in %s with UUID: %s", tableName, uuid)
 	}
 	return nil
 }
 
 // --- CATEGORIES CRUD ---
 
+func checkCategoryNameConflict(queryer interface{ QueryRow(string, ...any) *sql.Row }, name string, excludeUUID string) error {
+	var existingActive int
+	err := queryer.QueryRow("SELECT active FROM categories WHERE name = ? AND uuid != ?;", name, excludeUUID).Scan(&existingActive)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("error checking existing categories: %w", err)
+	}
+	if existingActive == 0 {
+		return fmt.Errorf("column %q is archived; restore it in Settings instead", name)
+	}
+	return fmt.Errorf("a column named %q already exists", name)
+}
+
 // AddCategory adds a new dynamic column category
 func (r *Repository) AddCategory(name string, t int) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("column name is required")
+	}
+	if t != 1 && t != -1 {
+		return fmt.Errorf("column type must be income (1) or expense (-1)")
+	}
+	if err := checkCategoryNameConflict(r.db, name, ""); err != nil {
+		return err
+	}
 	id := uuid.New().String()
 	query := "INSERT INTO categories (uuid, name, type, active) VALUES (?, ?, ?, 1)"
 	_, err := r.db.Exec(query, id, name, t)
@@ -1314,14 +1409,23 @@ func (r *Repository) AddCategory(name string, t int) error {
 
 // GetCategories returns all active categories
 func (r *Repository) GetCategories() ([]models.Category, error) {
-	query := "SELECT uuid, name, type, active FROM categories WHERE active = 1 ORDER BY ROWID ASC"
-	rows, err := r.db.Query(query)
+	return r.listCategories(false)
+}
+
+// ListCategories returns active and archived categories so archived columns can be restored.
+func (r *Repository) ListCategories() ([]models.Category, error) {
+	return r.listCategories(true)
+}
+
+func (r *Repository) listCategories(includeArchived bool) ([]models.Category, error) {
+	query := "SELECT uuid, name, type, active FROM categories WHERE active = 1 OR ? ORDER BY active DESC, ROWID ASC"
+	rows, err := r.db.Query(query, includeArchived)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var categories []models.Category
+	categories := []models.Category{}
 	for rows.Next() {
 		var c models.Category
 		if err := rows.Scan(&c.UUID, &c.Name, &c.Type, &c.Active); err != nil {
@@ -1329,11 +1433,21 @@ func (r *Repository) GetCategories() ([]models.Category, error) {
 		}
 		categories = append(categories, c)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return categories, nil
 }
 
 // UpdateCategory updates category
 func (r *Repository) UpdateCategory(uuid string, name string, t int) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("column name is required")
+	}
+	if t != 1 && t != -1 {
+		return fmt.Errorf("column type must be income (1) or expense (-1)")
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return fmt.Errorf("error starting category update: %w", err)
@@ -1343,6 +1457,9 @@ func (r *Repository) UpdateCategory(uuid string, name string, t int) error {
 	var oldType int
 	if err := tx.QueryRow("SELECT name, type FROM categories WHERE uuid = ? AND active = 1;", uuid).Scan(&oldName, &oldType); err != nil {
 		return fmt.Errorf("error finding active category: %w", err)
+	}
+	if err := checkCategoryNameConflict(tx, name, uuid); err != nil {
+		return err
 	}
 	if _, err := tx.Exec("UPDATE categories SET name = ?, type = ? WHERE uuid = ?;", name, t, uuid); err != nil {
 		return fmt.Errorf("error updating category: %w", err)
@@ -1392,6 +1509,20 @@ func (r *Repository) SoftDeleteCategory(uuid string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("error committing category archive: %w", err)
+	}
+	return nil
+}
+
+// RestoreCategory makes an archived column category active again.
+// Recurring rules previously stopped when the column was archived remain stopped until reactivated.
+func (r *Repository) RestoreCategory(uuid string) error {
+	res, err := r.db.Exec("UPDATE categories SET active = 1 WHERE uuid = ? AND active = 0;", uuid)
+	if err != nil {
+		return fmt.Errorf("error restoring category: %w", err)
+	}
+	rowsAffected, err := res.RowsAffected()
+	if err != nil || rowsAffected == 0 {
+		return fmt.Errorf("no archived category found with UUID: %s", uuid)
 	}
 	return nil
 }

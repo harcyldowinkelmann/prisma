@@ -171,6 +171,8 @@
               variant="tonal"
               icon="mdi-plus"
               class="ml-4"
+              :aria-label="activeTab === 'categories' ? 'Add column' : 'Add item'"
+              :title="activeTab === 'categories' ? 'Add column' : 'Add item'"
               @click="openModal()"
             ></v-btn>
           </v-card-title>
@@ -180,31 +182,63 @@
               <thead>
                 <tr>
                   <th class="text-left">Description</th>
+                  <th v-if="activeTab === 'categories'" class="text-left" style="width: 120px;">Type</th>
+                  <th class="text-left" style="width: 120px;">Status</th>
                   <th class="text-right" style="width: 120px;">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in filteredItems" :key="item.uuid">
+                <tr
+                  v-for="item in filteredItems"
+                  :key="item.uuid"
+                  :class="{ 'archived-item': !item.active }"
+                >
                   <td>{{ item.name }}</td>
-                  <td class="text-right">
+                  <td v-if="activeTab === 'categories'">
+                    <v-chip :color="item.type === 1 ? 'success' : 'error'" size="small" variant="tonal">
+                      {{ item.type === 1 ? 'Income' : 'Expense' }}
+                    </v-chip>
+                  </td>
+                  <td>
+                    <v-chip :color="item.active ? 'success' : 'grey'" size="small" variant="tonal">
+                      {{ item.active ? 'Active' : 'Archived' }}
+                    </v-chip>
+                  </td>
+                  <td class="text-right text-no-wrap">
+                    <template v-if="item.active">
+                      <v-btn
+                        icon="mdi-pencil"
+                        variant="text"
+                        size="small"
+                        color="primary"
+                        :aria-label="`Edit ${item.name}`"
+                        title="Edit"
+                        @click="openModal(item)"
+                      ></v-btn>
+                      <v-btn
+                        icon="mdi-archive-arrow-down-outline"
+                        variant="text"
+                        size="small"
+                        color="error"
+                        :aria-label="`Archive ${item.name}`"
+                        title="Archive"
+                        @click="inactivateItem(item)"
+                      ></v-btn>
+                    </template>
                     <v-btn
-                      icon="mdi-pencil"
+                      v-else
+                      icon="mdi-archive-arrow-up-outline"
                       variant="text"
                       size="small"
-                      color="primary"
-                      @click="openModal(item)"
-                    ></v-btn>
-                    <v-btn
-                      icon="mdi-eye-off"
-                      variant="text"
-                      size="small"
-                      color="error"
-                      @click="inactivateItem(item.uuid)"
+                      color="success"
+                      :aria-label="`Restore ${item.name}`"
+                      title="Restore"
+                      @click="restoreItem(item)"
                     ></v-btn>
                   </td>
                 </tr>
                 <tr v-if="filteredItems.length === 0">
-                  <td colspan="2" class="text-center text-disabled py-4">No records found.</td>
+                  <td :colspan="activeTab === 'categories' ? 4 : 3" class="text-center text-disabled py-4">No records found.</td>
                 </tr>
               </tbody>
             </v-table>
@@ -269,6 +303,8 @@
       </v-card>
     </v-dialog>
 
+    <CategoryModal ref="categoryModalRef" @saved="onCategorySaved" />
+
     <v-snackbar
       v-model="feedback.show"
       :color="feedback.color"
@@ -285,11 +321,16 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue';
+import CategoryModal from './CategoryModal.vue';
 import {
-  GetSettings,
+  ListCategories,
+  SoftDeleteCategory,
+  RestoreCategory,
+  ListSettings,
   AddSetting,
   UpdateSetting,
   InactivateSetting,
+  RestoreSetting,
   GetNotificationsEnabled,
   SetNotificationsEnabled,
   GetCurrencyCode,
@@ -299,9 +340,17 @@ import {
   RestoreBackup
 } from '../../wailsjs/go/main/App';
 
-const emit = defineEmits(['currency-changed', 'data-restored']);
+const props = defineProps({
+  categoryRefreshKey: {
+    type: Number,
+    default: 0,
+  },
+});
+
+const emit = defineEmits(['currency-changed', 'columns-changed', 'data-restored']);
 
 const tabs = [
+  { title: 'Columns', value: 'categories' },
   { title: 'Subcategories', value: 'subcategories' },
   { title: 'Payment Methods', value: 'payment_methods' },
   { title: 'Tags', value: 'tags' },
@@ -310,10 +359,11 @@ const tabs = [
   { title: 'Data Management', value: 'data' }
 ];
 
-const activeTab = ref('subcategories');
+const activeTab = ref('categories');
 const search = ref('');
 const items = ref([]);
 const isModalOpen = ref(false);
+const categoryModalRef = ref(null);
 const notificationsEnabled = ref(false);
 const notificationsLoading = ref(false);
 const notificationsSaving = ref(false);
@@ -377,11 +427,23 @@ async function loadData() {
     return;
   }
 
+  if (activeTab.value === 'categories') {
+    try {
+      const res = await ListCategories();
+      items.value = res || [];
+    } catch (err) {
+      console.error('Error loading columns:', err);
+      showFeedback('Could not load the columns.', 'error');
+    }
+    return;
+  }
+
   try {
-    const res = await GetSettings(activeTab.value);
+    const res = await ListSettings(activeTab.value);
     items.value = res || [];
   } catch (err) {
     console.error("Error loading settings:", err);
+    showFeedback('Could not load the settings.', 'error');
   }
 }
 
@@ -391,11 +453,19 @@ watch(activeTab, () => {
   loadData();
 });
 
+watch(() => props.categoryRefreshKey, () => {
+  if (activeTab.value === 'categories') loadData();
+});
+
 onMounted(() => {
   loadData();
 });
 
 function openModal(item = null) {
+  if (activeTab.value === 'categories') {
+    categoryModalRef.value?.open(item);
+    return;
+  }
   if (item) {
     editingItem.value = item;
     form.value.name = item.name;
@@ -404,6 +474,12 @@ function openModal(item = null) {
     form.value.name = '';
   }
   isModalOpen.value = true;
+}
+
+async function onCategorySaved() {
+  await loadData();
+  emit('columns-changed');
+  showFeedback('Column saved.', 'success');
 }
 
 function showFeedback(message, color) {
@@ -508,29 +584,85 @@ async function restoreBackup() {
 }
 
 async function saveItem() {
-  if (!form.value.name) return;
-  
+  const name = (form.value.name || '').trim();
+  if (!name) {
+    showFeedback('Name is required.', 'error');
+    return;
+  }
+
   try {
     if (editingItem.value) {
-      await UpdateSetting(activeTab.value, editingItem.value.uuid, form.value.name);
+      await UpdateSetting(activeTab.value, editingItem.value.uuid, name);
+      showFeedback('Item updated.', 'success');
     } else {
-      await AddSetting(activeTab.value, form.value.name);
+      await AddSetting(activeTab.value, name);
+      showFeedback('Item added.', 'success');
     }
     isModalOpen.value = false;
-    loadData();
+    await loadData();
   } catch (err) {
     console.error("Error saving item:", err);
+    showFeedback(`Could not save the item. ${String(err)}`, 'error');
   }
 }
 
-async function inactivateItem(uuid) {
-  if (!confirm("Are you sure you want to inactivate this item? It won't appear in the dropdowns anymore.")) return;
-  
+async function inactivateItem(item) {
+  if (activeTab.value === 'categories') {
+    if (!confirm(`Archive “${item.name}”? It will be removed from the dashboard and budget totals, and its recurring rules will stop. Transactions will remain in the history.`)) return;
+    try {
+      await SoftDeleteCategory(item.uuid);
+      await loadData();
+      emit('columns-changed');
+      showFeedback('Column archived.', 'success');
+    } catch (err) {
+      console.error('Error archiving column:', err);
+      showFeedback(`Could not archive the column. ${String(err)}`, 'error');
+    }
+    return;
+  }
+
+  if (!confirm("Are you sure you want to archive this item? It won't appear in the dropdowns anymore.")) return;
+
   try {
-    await InactivateSetting(activeTab.value, uuid);
-    loadData();
+    await InactivateSetting(activeTab.value, item.uuid);
+    await loadData();
+    showFeedback('Item archived.', 'success');
   } catch (err) {
-    console.error("Error inactivating item:", err);
+    console.error("Error archiving item:", err);
+    showFeedback(`Could not archive the item. ${String(err)}`, 'error');
+  }
+}
+
+async function restoreItem(item) {
+  if (activeTab.value === 'categories') {
+    if (!confirm(`Restore “${item.name}”? It will appear on the dashboard again. Any recurring rules stopped when it was archived will remain stopped until reactivated in Planning.`)) return;
+    try {
+      await RestoreCategory(item.uuid);
+      await loadData();
+      emit('columns-changed');
+      showFeedback('Column restored.', 'success');
+    } catch (err) {
+      console.error('Error restoring column:', err);
+      showFeedback(`Could not restore the column. ${String(err)}`, 'error');
+    }
+    return;
+  }
+
+  if (!confirm(`Restore “${item.name}”? It will appear in the dropdowns again.`)) return;
+
+  try {
+    await RestoreSetting(activeTab.value, item.uuid);
+    await loadData();
+    showFeedback('Item restored.', 'success');
+  } catch (err) {
+    console.error('Error restoring item:', err);
+    showFeedback(`Could not restore the item. ${String(err)}`, 'error');
   }
 }
 </script>
+
+<style scoped>
+.archived-item {
+  opacity: 0.65;
+}
+</style>

@@ -170,6 +170,25 @@ func (a *App) SaveInstallmentTransactions(description string, amount string, dat
 	return "Transaction plan saved successfully!", nil
 }
 
+func (a *App) GetInstallmentPlans() ([]models.InstallmentPlan, error) {
+	return a.db.GetInstallmentPlans()
+}
+
+func (a *App) UpdateFutureInstallment(transactionUUID, description, amount, date, category, subcategory, paymentMethod, tags string) error {
+	id, err := uuid.Parse(transactionUUID)
+	if err != nil {
+		return fmt.Errorf("invalid installment UUID: %w", err)
+	}
+	amountCents, err := parseAmountToCents(amount)
+	if err != nil {
+		return err
+	}
+	return a.db.UpdateFutureInstallment(models.Transaction{
+		UUID: id, Description: description, AmountCents: amountCents, Date: date,
+		Category: category, Subcategory: subcategory, PaymentMethod: paymentMethod, Tags: tags,
+	}, time.Now())
+}
+
 // UpdateTransaction updates an existing active transaction.
 func (a *App) UpdateTransaction(transactionUUID string, description string, amount string, date string, category string, subcategory string, paymentMethod string, installments string, tags string, isPaid bool) (string, error) {
 	parsedUUID, err := uuid.Parse(transactionUUID)
@@ -292,6 +311,10 @@ func (a *App) GetSettings(tableName string) ([]models.SettingItem, error) {
 	return a.db.GetSettings(tableName)
 }
 
+func (a *App) ListSettings(tableName string) ([]models.SettingItem, error) {
+	return a.db.ListSettings(tableName)
+}
+
 func (a *App) AddSetting(tableName string, name string) error {
 	newUUID := uuid.New().String()
 	item := models.SettingItem{
@@ -312,6 +335,13 @@ func (a *App) UpdateSetting(tableName string, uuid string, newName string) error
 
 func (a *App) InactivateSetting(tableName string, uuid string) error {
 	return a.db.SoftDeleteSetting(tableName, uuid)
+}
+
+func (a *App) RestoreSetting(tableName string, itemUUID string) error {
+	if _, err := uuid.Parse(itemUUID); err != nil {
+		return fmt.Errorf("invalid setting UUID: %w", err)
+	}
+	return a.db.RestoreSetting(tableName, itemUUID)
 }
 
 // GetNotificationsEnabled returns whether payment reminders are enabled.
@@ -580,10 +610,21 @@ func (a *App) GetCategories() ([]models.Category, error) {
 	return a.db.GetCategories()
 }
 
+func (a *App) ListCategories() ([]models.Category, error) {
+	return a.db.ListCategories()
+}
+
 func (a *App) UpdateCategory(uuid string, name string, t int) error {
 	return a.db.UpdateCategory(uuid, name, t)
 }
 
 func (a *App) SoftDeleteCategory(uuid string) error {
 	return a.db.SoftDeleteCategory(uuid)
+}
+
+func (a *App) RestoreCategory(categoryUUID string) error {
+	if _, err := uuid.Parse(categoryUUID); err != nil {
+		return fmt.Errorf("invalid category UUID: %w", err)
+	}
+	return a.db.RestoreCategory(categoryUUID)
 }
