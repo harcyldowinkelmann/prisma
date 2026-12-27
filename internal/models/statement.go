@@ -31,6 +31,7 @@ type StatementParseOptions struct {
 type StatementMatchCandidate struct {
 	TransactionID string `json:"transaction_id"`
 	Description   string `json:"description"`
+	Date          string `json:"date,omitempty"`
 	Category      string `json:"category"`
 	Subcategory   string `json:"subcategory"`
 	PaymentMethod string `json:"payment_method"`
@@ -52,6 +53,9 @@ type StatementEntry struct {
 	Action               string                    `json:"action"`
 	Candidates           []StatementMatchCandidate `json:"candidates,omitempty"`
 	Category             string                    `json:"category,omitempty"`
+	Subcategory          *string                   `json:"subcategory,omitempty"`
+	PaymentMethod        *string                   `json:"payment_method,omitempty"`
+	Tags                 *string                   `json:"tags,omitempty"`
 }
 
 // StatementRowError identifies a CSV row that could not be normalized.

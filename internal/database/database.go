@@ -884,6 +884,21 @@ func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]model
 	return r.scanTransactions(rows)
 }
 
+const statementMatchDateWindowDays = 3
+
+func statementMatchDateRange(isoDate string, windowDays int) (string, string, error) {
+	parsed, err := time.Parse("2006-01-02", isoDate)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid statement date %q: %w", isoDate, err)
+	}
+	if windowDays <= 0 {
+		return isoDate, isoDate, nil
+	}
+	return parsed.AddDate(0, 0, -windowDays).Format("2006-01-02"),
+		parsed.AddDate(0, 0, windowDays).Format("2006-01-02"),
+		nil
+}
+
 // PrepareStatementPreview identifies previously imported rows and reconciliation candidates.
 func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (models.StatementPreview, error) {
 	preview := models.StatementPreview{Rows: make([]models.StatementEntry, 0, len(entries)), Errors: []models.StatementRowError{}}
@@ -903,7 +918,7 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 			continue
 		}
 
-		candidates, err := r.findStatementMatches(entry, false, -1)
+		candidates, err := r.findStatementMatches(entry, false, statementMatchDateWindowDays, -1)
 		if err != nil {
 			return preview, err
 		}
@@ -919,7 +934,7 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 			}
 		case 0:
 			entry.Action = "import"
-			reconciledMatches, err := r.findStatementMatches(entry, true, 2)
+			reconciledMatches, err := r.findStatementMatches(entry, true, 0, 2)
 			if err != nil {
 				return preview, err
 			}
@@ -935,19 +950,23 @@ func (r *Repository) PrepareStatementPreview(entries []models.StatementEntry) (m
 	return preview, nil
 }
 
-func (r *Repository) findStatementMatches(entry models.StatementEntry, reconciled bool, limit int) ([]models.StatementMatchCandidate, error) {
+func (r *Repository) findStatementMatches(entry models.StatementEntry, reconciled bool, windowDays int, limit int) ([]models.StatementMatchCandidate, error) {
+	minDate, maxDate, err := statementMatchDateRange(entry.Date, windowDays)
+	if err != nil {
+		return nil, fmt.Errorf("error finding matches for statement row %d: %w", entry.RowNumber, err)
+	}
 	rows, err := r.db.Query(`
-		SELECT t.uuid, t.description, t.category, COALESCE(t.subcategory, ''), COALESCE(t.payment_method, '')
+		SELECT t.uuid, t.description, t.date, t.category, COALESCE(t.subcategory, ''), COALESCE(t.payment_method, '')
 		FROM transactions t
 		INNER JOIN categories c ON c.name = t.category
 		WHERE t.active = 1
 		  AND t.reconciled = ?
-		  AND t.date = ?
+		  AND t.date BETWEEN ? AND ?
 		  AND t.amount_cents = ?
 		  AND c.type = ?
-		ORDER BY t.description, t.uuid
+		ORDER BY ABS(julianday(t.date) - julianday(?)) ASC, t.description ASC, t.uuid ASC
 		LIMIT ?;
-	`, reconciled, entry.Date, entry.AmountCents, entry.Type, limit)
+	`, reconciled, minDate, maxDate, entry.AmountCents, entry.Type, entry.Date, limit)
 	if err != nil {
 		return nil, fmt.Errorf("error finding matches for statement row %d: %w", entry.RowNumber, err)
 	}
@@ -956,7 +975,7 @@ func (r *Repository) findStatementMatches(entry models.StatementEntry, reconcile
 	var matches []models.StatementMatchCandidate
 	for rows.Next() {
 		var match models.StatementMatchCandidate
-		if err := rows.Scan(&match.TransactionID, &match.Description, &match.Category, &match.Subcategory, &match.PaymentMethod); err != nil {
+		if err := rows.Scan(&match.TransactionID, &match.Description, &match.Date, &match.Category, &match.Subcategory, &match.PaymentMethod); err != nil {
 			return nil, fmt.Errorf("error reading a match for statement row %d: %w", entry.RowNumber, err)
 		}
 		matches = append(matches, match)
@@ -1021,16 +1040,20 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 			if rowNumber, exists := reconciledRows[matchedID]; exists {
 				return result, fmt.Errorf("statement rows %d and %d cannot reconcile the same transaction", rowNumber, entry.RowNumber)
 			}
+			minDate, maxDate, err := statementMatchDateRange(entry.Date, statementMatchDateWindowDays)
+			if err != nil {
+				return result, fmt.Errorf("statement row %d: %w", entry.RowNumber, err)
+			}
 			updateResult, err := tx.Exec(`
 				UPDATE transactions
 				SET reconciled = 1, is_paid = 1, import_fingerprint = ?, notified_at = ''
 				WHERE uuid = ?
 				  AND active = 1
 				  AND reconciled = 0
-				  AND date = ?
+				  AND date BETWEEN ? AND ?
 				  AND amount_cents = ?
 				  AND category IN (SELECT name FROM categories WHERE type = ?);
-			`, entry.Fingerprint, entry.MatchedTransactionID, entry.Date, entry.AmountCents, entry.Type)
+			`, entry.Fingerprint, entry.MatchedTransactionID, minDate, maxDate, entry.AmountCents, entry.Type)
 			if err != nil {
 				return result, fmt.Errorf("error reconciling statement row %d: %w", entry.RowNumber, err)
 			}
@@ -1054,6 +1077,9 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 				}
 				validatedCategoryTypes[category] = entry.Type
 			}
+			subcategory := resolveStatementText(entry.Subcategory, options.Subcategory)
+			paymentMethod := resolveStatementText(entry.PaymentMethod, options.PaymentMethod)
+			tags := resolveStatementText(entry.Tags, options.Tags)
 			if _, err := tx.Exec(`
 				INSERT INTO transactions (
 					uuid, description, amount_cents, date, category, subcategory,
@@ -1061,8 +1087,7 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 					import_fingerprint, active
 				) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1, ?, 1);
 			`, uuid.New(), entry.Description, entry.AmountCents, entry.Date, category,
-				strings.TrimSpace(options.Subcategory), strings.TrimSpace(options.PaymentMethod),
-				strings.TrimSpace(options.Tags), entry.Fingerprint); err != nil {
+				subcategory, paymentMethod, tags, entry.Fingerprint); err != nil {
 				return result, fmt.Errorf("error importing statement row %d: %w", entry.RowNumber, err)
 			}
 			result.ImportedCount++
@@ -1075,6 +1100,13 @@ func (r *Repository) ImportStatementRows(entries []models.StatementEntry, option
 		return result, fmt.Errorf("error committing statement import: %w", err)
 	}
 	return result, nil
+}
+
+func resolveStatementText(override *string, fallback string) string {
+	if override != nil {
+		return strings.TrimSpace(*override)
+	}
+	return strings.TrimSpace(fallback)
 }
 
 func validateImportCategory(tx *sql.Tx, category string, expectedType int) error {

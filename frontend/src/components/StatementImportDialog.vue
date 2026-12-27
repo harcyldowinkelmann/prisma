@@ -127,13 +127,32 @@
               ></v-select>
             </v-col>
             <v-col cols="12" md="4">
-              <v-text-field v-model="importOptions.subcategory" label="Subcategory (optional)" variant="outlined"></v-text-field>
+              <v-select
+                v-model="importOptions.subcategory"
+                :items="availableSubcategories"
+                label="Subcategory (optional)"
+                variant="outlined"
+                clearable
+              ></v-select>
             </v-col>
             <v-col cols="12" md="4">
-              <v-text-field v-model="importOptions.payment_method" label="Payment method (optional)" variant="outlined"></v-text-field>
+              <v-select
+                v-model="importOptions.payment_method"
+                :items="availablePaymentMethods"
+                label="Payment method (optional)"
+                variant="outlined"
+                clearable
+              ></v-select>
             </v-col>
             <v-col cols="12" md="4">
-              <v-text-field v-model="importOptions.tags" label="Tags (optional)" variant="outlined"></v-text-field>
+              <v-combobox
+                v-model="defaultTags"
+                :items="availableTags"
+                label="Tags (optional)"
+                multiple
+                chips
+                variant="outlined"
+              ></v-combobox>
             </v-col>
           </v-row>
 
@@ -206,20 +225,36 @@
                   </td>
                   <td>
                     <span v-if="row.duplicate">Already imported</span>
-                    <v-select
-                      v-else-if="row.action === 'import'"
-                      :model-value="categoryForRow(row)"
-                      :items="categoriesForRow(row)"
-                      item-title="name"
-                      item-value="name"
-                      label="Category"
-                      :aria-label="`Category for row ${row.row_number}`"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      :disabled="loading"
-                      @update:model-value="row.category = $event"
-                    ></v-select>
+                    <div v-else-if="row.action === 'import'">
+                      <div class="d-flex align-center ga-1">
+                        <v-select
+                          :model-value="categoryForRow(row)"
+                          :items="categoriesForRow(row)"
+                          item-title="name"
+                          item-value="name"
+                          label="Category"
+                          :aria-label="`Category for row ${row.row_number}`"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          :disabled="loading"
+                          @update:model-value="row.category = $event"
+                        ></v-select>
+                        <v-btn
+                          icon="mdi-tune-variant"
+                          variant="text"
+                          size="small"
+                          :color="hasRowMetadataOverride(row) ? 'primary' : 'grey'"
+                          :aria-label="`Edit details for row ${row.row_number}`"
+                          title="Edit subcategory, payment method, and tags"
+                          :disabled="loading"
+                          @click="openRowDetails(row)"
+                        ></v-btn>
+                      </div>
+                      <div v-if="rowMetadataSummary(row)" class="text-caption text-medium-emphasis mt-1">
+                        {{ rowMetadataSummary(row) }}
+                      </div>
+                    </div>
                     <v-select
                       v-else-if="row.action === 'reconcile' && row.candidates?.length > 1"
                       v-model="row.matched_transaction_id"
@@ -234,6 +269,9 @@
                     <span v-else-if="row.matched_reconciled">Already reconciled: {{ row.matched_description }}</span>
                     <span v-else-if="row.candidates?.length === 1">
                       {{ row.candidates[0].description }}
+                      <span v-if="row.candidates[0].date && row.candidates[0].date !== row.date" class="text-medium-emphasis">
+                        ({{ row.candidates[0].date }})
+                      </span>
                       <span v-if="conflictingRowNumber(row, row.candidates[0].transaction_id) !== undefined" class="text-medium-emphasis">
                         (selected for row {{ conflictingRowNumber(row, row.candidates[0].transaction_id) }})
                       </span>
@@ -284,12 +322,59 @@
         </v-btn>
       </v-card-actions>
     </v-card>
+
+    <v-dialog v-model="rowDetailsDialogOpen" max-width="520px">
+      <v-card>
+        <v-card-title>Row {{ editingRow?.row_number }} Details</v-card-title>
+        <v-card-subtitle v-if="editingRow" class="pb-2">
+          {{ editingRow.description }} · {{ formatMoney(editingRow.amount_cents) }}
+        </v-card-subtitle>
+        <v-card-text>
+          <v-row dense>
+            <v-col cols="12">
+              <v-select
+                v-model="rowDetailsForm.subcategory"
+                :items="availableSubcategories"
+                label="Subcategory (optional)"
+                variant="outlined"
+                clearable
+              ></v-select>
+            </v-col>
+            <v-col cols="12">
+              <v-select
+                v-model="rowDetailsForm.paymentMethod"
+                :items="availablePaymentMethods"
+                label="Payment method (optional)"
+                variant="outlined"
+                clearable
+              ></v-select>
+            </v-col>
+            <v-col cols="12">
+              <v-combobox
+                v-model="rowDetailsForm.tags"
+                :items="availableTags"
+                label="Tags (optional)"
+                multiple
+                chips
+                variant="outlined"
+              ></v-combobox>
+            </v-col>
+          </v-row>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn variant="text" @click="resetRowDetails">Use Defaults</v-btn>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="closeRowDetails">Cancel</v-btn>
+          <v-btn color="primary" variant="elevated" @click="saveRowDetails">Apply</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-dialog>
 </template>
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
-import { ImportStatementRows, InspectStatementCSV, PreviewStatementCSV } from '../../wailsjs/go/main/App';
+import { GetSettings, ImportStatementRows, InspectStatementCSV, PreviewStatementCSV } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
 
 const props = defineProps({
@@ -335,6 +420,17 @@ const parseOptions = reactive({
 });
 const importOptions = reactive({
   income_category: '', expense_category: '', subcategory: '', payment_method: '', tags: '',
+});
+const defaultTags = ref([]);
+const availableSubcategories = ref([]);
+const availablePaymentMethods = ref([]);
+const availableTags = ref([]);
+const rowDetailsDialogOpen = ref(false);
+const editingRow = ref(null);
+const rowDetailsForm = reactive({
+  subcategory: '',
+  paymentMethod: '',
+  tags: [],
 });
 
 const incomeCategories = computed(() => props.categories.filter(category => category.type === 1));
@@ -388,6 +484,91 @@ function categoryForRow(row) {
   return row.category || (row.type === 1 ? importOptions.income_category : importOptions.expense_category);
 }
 
+function parseTagList(value) {
+  return String(value || '')
+    .split(',')
+    .map(tag => tag.trim())
+    .filter(Boolean);
+}
+
+function effectiveSubcategory(row) {
+  return Object.hasOwn(row, 'subcategory') ? (row.subcategory || '') : (importOptions.subcategory || '');
+}
+
+function effectivePaymentMethod(row) {
+  return Object.hasOwn(row, 'payment_method') ? (row.payment_method || '') : (importOptions.payment_method || '');
+}
+
+function effectiveTags(row) {
+  return Object.hasOwn(row, 'tags') ? (row.tags || '') : (importOptions.tags || '');
+}
+
+function hasRowMetadataOverride(row) {
+  return Object.hasOwn(row, 'subcategory') || Object.hasOwn(row, 'payment_method') || Object.hasOwn(row, 'tags');
+}
+
+function rowMetadataSummary(row) {
+  return [effectiveSubcategory(row), effectivePaymentMethod(row), effectiveTags(row)].filter(Boolean).join(' · ');
+}
+
+function openRowDetails(row) {
+  editingRow.value = row;
+  rowDetailsForm.subcategory = effectiveSubcategory(row);
+  rowDetailsForm.paymentMethod = effectivePaymentMethod(row);
+  rowDetailsForm.tags = parseTagList(effectiveTags(row));
+  rowDetailsDialogOpen.value = true;
+}
+
+function closeRowDetails() {
+  rowDetailsDialogOpen.value = false;
+  editingRow.value = null;
+}
+
+function saveRowDetails() {
+  if (!editingRow.value) return;
+  const row = editingRow.value;
+  const subcategory = (rowDetailsForm.subcategory || '').trim();
+  const paymentMethod = (rowDetailsForm.paymentMethod || '').trim();
+  const tags = Array.isArray(rowDetailsForm.tags)
+    ? rowDetailsForm.tags.map(tag => String(tag || '').trim()).filter(Boolean).join(', ')
+    : String(rowDetailsForm.tags || '').trim();
+
+  if (subcategory !== (importOptions.subcategory || '').trim()) row.subcategory = subcategory;
+  else delete row.subcategory;
+
+  if (paymentMethod !== (importOptions.payment_method || '').trim()) row.payment_method = paymentMethod;
+  else delete row.payment_method;
+
+  if (tags !== (importOptions.tags || '').trim()) row.tags = tags;
+  else delete row.tags;
+
+  closeRowDetails();
+}
+
+function resetRowDetails() {
+  if (!editingRow.value) return;
+  delete editingRow.value.subcategory;
+  delete editingRow.value.payment_method;
+  delete editingRow.value.tags;
+  closeRowDetails();
+}
+
+async function loadSettingOptions() {
+  if (typeof GetSettings !== 'function') return;
+  try {
+    const [subcategories, paymentMethods, tags] = await Promise.all([
+      GetSettings('subcategories'),
+      GetSettings('payment_methods'),
+      GetSettings('tags'),
+    ]);
+    availableSubcategories.value = (subcategories || []).map(item => item.name);
+    availablePaymentMethods.value = (paymentMethods || []).map(item => item.name);
+    availableTags.value = (tags || []).map(item => item.name);
+  } catch (error) {
+    console.error('Failed to load statement setting options:', error);
+  }
+}
+
 async function inspectFile() {
   loading.value = true;
   errorMessage.value = '';
@@ -406,6 +587,7 @@ async function inspectFile() {
     parseOptions.date_format = inspection.value.detected_date_format || 'yyyy-mm-dd';
     parseOptions.amount_mode = parseOptions.amount_column >= 0 ? 'signed' : 'debit_credit';
     initializeCategories();
+    await loadSettingOptions();
     stage.value = 'mapping';
   } catch (error) {
     console.error('Failed to inspect statement:', error);
@@ -435,7 +617,12 @@ async function importStatement() {
   errorMessage.value = '';
   try {
     const entries = preview.value.rows.map(({ candidates, ...entry }) => entry);
-    const result = await ImportStatementRows(entries, { ...importOptions });
+    const result = await ImportStatementRows(entries, {
+      ...importOptions,
+      subcategory: importOptions.subcategory || '',
+      payment_method: importOptions.payment_method || '',
+      tags: importOptions.tags || '',
+    });
     emit('imported', result);
     closeDialog();
   } catch (error) {
@@ -454,7 +641,7 @@ function conflictingRowNumber(row, transactionId) {
 function matchOptions(row) {
   return row.candidates.map(candidate => {
     const conflictingRow = conflictingRowNumber(row, candidate.transaction_id);
-    const subtitle = [candidate.category, candidate.subcategory, candidate.payment_method, candidate.transaction_id.slice(0, 8)];
+    const subtitle = [candidate.date, candidate.category, candidate.subcategory, candidate.payment_method, candidate.transaction_id.slice(0, 8)];
     if (conflictingRow !== undefined) subtitle.push(`Selected for row ${conflictingRow}`);
     return {
       title: candidate.description,
@@ -507,12 +694,23 @@ function resetDialog() {
   errorMessage.value = '';
   inspection.value = emptyInspection();
   preview.value = { rows: [], errors: [] };
+  importOptions.subcategory = '';
+  importOptions.payment_method = '';
+  importOptions.tags = '';
+  defaultTags.value = [];
+  rowDetailsDialogOpen.value = false;
+  editingRow.value = null;
 }
+
+watch(defaultTags, value => {
+  importOptions.tags = (value || []).map(tag => String(tag || '').trim()).filter(Boolean).join(', ');
+}, { deep: true });
 
 watch(() => props.modelValue, isOpen => {
   if (isOpen) {
     resetDialog();
     initializeCategories();
+    loadSettingOptions();
   }
 });
 watch(() => props.categories, initializeCategories, { deep: true });

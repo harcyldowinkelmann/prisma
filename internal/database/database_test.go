@@ -1628,6 +1628,123 @@ func TestSetTransactionPaidUpdatesStateAndClearsReconciliationWhenPending(t *tes
 	}
 }
 
+func TestStatementImportMatchesWithinDateWindowAndOrdersClosestFirst(t *testing.T) {
+	repo := newTestRepository(t)
+
+	withinTwoDaysID := uuid.New()
+	outsideWindowID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: withinTwoDaysID, Description: "Card purchase", AmountCents: 4200,
+		Date: "2026-08-25", Category: "Variable Expenses", Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: outsideWindowID, Description: "Older purchase", AmountCents: 4200,
+		Date: "2026-08-23", Category: "Variable Expenses", Active: true,
+	})
+
+	entry := models.StatementEntry{
+		RowNumber: 2, Date: "2026-08-27", Description: "CARD SETTLEMENT",
+		AmountCents: 4200, Type: -1, Occurrence: 1,
+	}
+	entry.Fingerprint = statement.Fingerprint(entry.Date, entry.Description, entry.Type, entry.AmountCents, entry.Occurrence)
+
+	preview, err := repo.PrepareStatementPreview([]models.StatementEntry{entry})
+	if err != nil {
+		t.Fatalf("prepare preview with near-date match: %v", err)
+	}
+	row := preview.Rows[0]
+	if row.Action != "reconcile" || row.MatchedTransactionID != withinTwoDaysID.String() || len(row.Candidates) != 1 || row.Candidates[0].Date != "2026-08-25" {
+		t.Fatalf("expected single near-date match within 3 days, got %#v", row)
+	}
+
+	// Adding an exact-date transaction should rank it first ahead of the 2-day-old candidate.
+	exactDayID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: exactDayID, Description: "Same day purchase", AmountCents: 4200,
+		Date: "2026-08-27", Category: "Variable Expenses", Active: true,
+	})
+	ambiguousPreview, err := repo.PrepareStatementPreview([]models.StatementEntry{entry})
+	if err != nil {
+		t.Fatalf("prepare preview with exact and near-date matches: %v", err)
+	}
+	candidates := ambiguousPreview.Rows[0].Candidates
+	if len(candidates) != 2 || candidates[0].TransactionID != exactDayID.String() || candidates[1].TransactionID != withinTwoDaysID.String() {
+		t.Fatalf("expected exact-date candidate first then near-date candidate, got %#v", candidates)
+	}
+
+	// Reconciling a transaction outside the ±3 day window must be rejected.
+	outOfWindowRow := ambiguousPreview.Rows[0]
+	outOfWindowRow.Action = "reconcile"
+	outOfWindowRow.MatchedTransactionID = outsideWindowID.String()
+	if _, err := repo.ImportStatementRows([]models.StatementEntry{outOfWindowRow}, models.StatementImportOptions{}); err == nil {
+		t.Fatal("expected reconciling a transaction outside the 3-day window to fail")
+	}
+
+	// Reconciling the near-date transaction within ±3 days must succeed.
+	nearDateRow := ambiguousPreview.Rows[0]
+	nearDateRow.Action = "reconcile"
+	nearDateRow.MatchedTransactionID = withinTwoDaysID.String()
+	result, err := repo.ImportStatementRows([]models.StatementEntry{nearDateRow}, models.StatementImportOptions{})
+	if err != nil || result.ReconciledCount != 1 {
+		t.Fatalf("expected near-date reconciliation to succeed, got %#v, %v", result, err)
+	}
+	stored, err := repo.GetTransactionByID(withinTwoDaysID.String())
+	if err != nil || !stored.Reconciled || !stored.IsPaid {
+		t.Fatalf("expected near-date transaction to be reconciled and paid, got %#v, %v", stored, err)
+	}
+}
+
+func TestStatementImportUsesRowMetadataOverridesAndDefaults(t *testing.T) {
+	repo := newTestRepository(t)
+
+	strPtr := func(value string) *string { return &value }
+	entries := []models.StatementEntry{
+		{RowNumber: 2, Date: "2026-09-01", Description: "Inherited row", AmountCents: 1000, Type: -1, Occurrence: 1, Action: "import"},
+		{
+			RowNumber: 3, Date: "2026-09-02", Description: "Overridden row", AmountCents: 2000, Type: -1, Occurrence: 1, Action: "import",
+			Subcategory: strPtr(" Coffee "), PaymentMethod: strPtr(" Debit "), Tags: strPtr(" work, morning "),
+		},
+		{
+			RowNumber: 4, Date: "2026-09-03", Description: "Cleared row", AmountCents: 3000, Type: -1, Occurrence: 1, Action: "import",
+			Subcategory: strPtr(""), PaymentMethod: strPtr(""), Tags: strPtr(""),
+		},
+	}
+	for index := range entries {
+		e := &entries[index]
+		e.Fingerprint = statement.Fingerprint(e.Date, e.Description, e.Type, e.AmountCents, e.Occurrence)
+	}
+
+	options := models.StatementImportOptions{
+		ExpenseCategory: "Variable Expenses",
+		Subcategory:     "Bills",
+		PaymentMethod:   "Credit Card",
+		Tags:            "statement",
+	}
+	result, err := repo.ImportStatementRows(entries, options)
+	if err != nil || result.ImportedCount != 3 {
+		t.Fatalf("import rows with metadata overrides: %#v, %v", result, err)
+	}
+
+	transactions, err := repo.GetTransactions(models.TransactionFilters{})
+	if err != nil || len(transactions) != 3 {
+		t.Fatalf("fetch imported transactions: %#v, %v", transactions, err)
+	}
+	byDesc := make(map[string]models.Transaction, len(transactions))
+	for _, tx := range transactions {
+		byDesc[tx.Description] = tx
+	}
+
+	if got := byDesc["Inherited row"]; got.Subcategory != "Bills" || got.PaymentMethod != "Credit Card" || got.Tags != "statement" {
+		t.Fatalf("expected batch defaults on inherited row, got %#v", got)
+	}
+	if got := byDesc["Overridden row"]; got.Subcategory != "Coffee" || got.PaymentMethod != "Debit" || got.Tags != "work, morning" {
+		t.Fatalf("expected trimmed row overrides, got %#v", got)
+	}
+	if got := byDesc["Cleared row"]; got.Subcategory != "" || got.PaymentMethod != "" || got.Tags != "" {
+		t.Fatalf("expected explicit empty overrides to clear batch defaults, got %#v", got)
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

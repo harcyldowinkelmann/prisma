@@ -247,6 +247,7 @@ export namespace models {
 	export class StatementMatchCandidate {
 	    transaction_id: string;
 	    description: string;
+	    date?: string;
 	    category: string;
 	    subcategory: string;
 	    payment_method: string;
@@ -259,6 +260,7 @@ export namespace models {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.transaction_id = source["transaction_id"];
 	        this.description = source["description"];
+	        this.date = source["date"];
 	        this.category = source["category"];
 	        this.subcategory = source["subcategory"];
 	        this.payment_method = source["payment_method"];
@@ -279,6 +281,9 @@ export namespace models {
 	    action: string;
 	    candidates?: StatementMatchCandidate[];
 	    category?: string;
+	    subcategory?: string;
+	    payment_method?: string;
+	    tags?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new StatementEntry(source);
@@ -300,6 +305,9 @@ export namespace models {
 	        this.action = source["action"];
 	        this.candidates = source["candidates"]?.map((match: any) => StatementMatchCandidate.createFrom(match));
 	        this.category = source["category"];
+	        this.subcategory = source["subcategory"];
+	        this.payment_method = source["payment_method"];
+	        this.tags = source["tags"];
 	    }
 	}
 	export class StatementImportOptions {
