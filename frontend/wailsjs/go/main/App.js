@@ -82,6 +82,10 @@ export function GetInstallmentPlans() {
   return window['go']['main']['App']['GetInstallmentPlans']();
 }
 
+export function GetLocale() {
+  return window['go']['main']['App']['GetLocale']();
+}
+
 export function GetNotificationsEnabled() {
   return window['go']['main']['App']['GetNotificationsEnabled']();
 }
@@ -176,6 +180,10 @@ export function SaveTransaction(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, 
 
 export function SetCurrencyCode(arg1) {
   return window['go']['main']['App']['SetCurrencyCode'](arg1);
+}
+
+export function SetLocale(arg1) {
+  return window['go']['main']['App']['SetLocale'](arg1);
 }
 
 export function SetNotificationsEnabled(arg1) {

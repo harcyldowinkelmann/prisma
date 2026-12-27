@@ -201,7 +201,7 @@
               <tbody>
                 <tr v-for="row in preview.rows" :key="row.fingerprint" :class="{ 'duplicate-row': row.duplicate }">
                   <td>{{ row.row_number }}</td>
-                  <td>{{ row.date }}</td>
+                  <td>{{ formatDate(row.date) }}</td>
                   <td>{{ row.description }}</td>
                   <td>
                     <v-chip :color="row.type === 1 ? 'success' : 'warning'" size="x-small" variant="tonal">
@@ -270,7 +270,7 @@
                     <span v-else-if="row.candidates?.length === 1">
                       {{ row.candidates[0].description }}
                       <span v-if="row.candidates[0].date && row.candidates[0].date !== row.date" class="text-medium-emphasis">
-                        ({{ row.candidates[0].date }})
+                        ({{ formatDate(row.candidates[0].date) }})
                       </span>
                       <span v-if="conflictingRowNumber(row, row.candidates[0].transaction_id) !== undefined" class="text-medium-emphasis">
                         (selected for row {{ conflictingRowNumber(row, row.candidates[0].transaction_id) }})
@@ -376,6 +376,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { GetSettings, ImportStatementRows, InspectStatementCSV, PreviewStatementCSV } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { formatDisplayDate } from '../utils/i18n';
 
 const props = defineProps({
   modelValue: Boolean,
@@ -674,6 +675,10 @@ function setRowAction(row, action) {
 
 function formatMoney(valueCents) {
   return formatCurrencyFromCents(valueCents, props.currencyCode);
+}
+
+function formatDate(isoDate) {
+  return formatDisplayDate(isoDate);
 }
 
 function goBack() {

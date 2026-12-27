@@ -64,7 +64,7 @@
         </v-card>
 
         <v-card v-else-if="activeTab === 'currency'" variant="flat">
-          <v-card-title>Currency</v-card-title>
+          <v-card-title>{{ t('settings.currency') }}</v-card-title>
           <v-card-subtitle>
             Choose the currency used to display monetary values throughout Prisma.
           </v-card-subtitle>
@@ -84,6 +84,31 @@
 
             <div class="text-caption text-medium-emphasis">
               The currency changes formatting only. It does not convert existing transaction values.
+            </div>
+          </v-card-text>
+        </v-card>
+
+        <v-card v-else-if="activeTab === 'language'" variant="flat">
+          <v-card-title>{{ t('settings.languageTitle') }}</v-card-title>
+          <v-card-subtitle>
+            {{ t('settings.languageSubtitle') }}
+          </v-card-subtitle>
+
+          <v-card-text class="pt-6">
+            <v-select
+              v-model="localeCode"
+              :items="localeOptions"
+              item-title="name"
+              item-value="code"
+              :label="t('settings.languageLabel')"
+              variant="outlined"
+              :loading="localeLoading || localeSaving"
+              :disabled="localeLoading || localeSaving"
+              @update:model-value="saveLocale"
+            ></v-select>
+
+            <div class="text-caption text-medium-emphasis">
+              {{ t('settings.languageHint') }}
             </div>
           </v-card-text>
         </v-card>
@@ -355,10 +380,13 @@ import {
   SetNotificationsEnabled,
   GetCurrencyCode,
   SetCurrencyCode,
+  GetLocale,
+  SetLocale,
   ExportTransactionsCSV,
   CreateBackup,
   RestoreBackup
 } from '../../wailsjs/go/main/App';
+import { SUPPORTED_LOCALES, getLocale, setLocale, t } from '../utils/i18n';
 
 const props = defineProps({
   categoryRefreshKey: {
@@ -367,17 +395,18 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['currency-changed', 'columns-changed', 'settings-changed', 'data-restored']);
+const emit = defineEmits(['currency-changed', 'locale-changed', 'columns-changed', 'settings-changed', 'data-restored']);
 
-const tabs = [
-  { title: 'Columns', value: 'categories' },
-  { title: 'Subcategories', value: 'subcategories' },
-  { title: 'Payment Methods', value: 'payment_methods' },
-  { title: 'Tags', value: 'tags' },
-  { title: 'Currency', value: 'currency' },
-  { title: 'Notifications', value: 'notifications' },
-  { title: 'Data Management', value: 'data' }
-];
+const tabs = computed(() => [
+  { title: t('settings.columns'), value: 'categories' },
+  { title: t('settings.subcategories'), value: 'subcategories' },
+  { title: t('settings.paymentMethods'), value: 'payment_methods' },
+  { title: t('settings.tags'), value: 'tags' },
+  { title: t('settings.currency'), value: 'currency' },
+  { title: t('settings.language'), value: 'language' },
+  { title: t('settings.notifications'), value: 'notifications' },
+  { title: t('settings.data'), value: 'data' },
+]);
 
 const activeTab = ref('categories');
 const search = ref('');
@@ -391,6 +420,10 @@ const notificationsSaving = ref(false);
 const currencyCode = ref('USD');
 const currencyLoading = ref(false);
 const currencySaving = ref(false);
+const localeCode = ref(getLocale());
+const localeLoading = ref(false);
+const localeSaving = ref(false);
+const localeOptions = SUPPORTED_LOCALES;
 const dataOperation = ref('');
 const restoreDialogOpen = ref(false);
 const restoreAcknowledged = ref(false);
@@ -449,6 +482,20 @@ async function loadData() {
       showFeedback('Could not load the currency preference.', 'error');
     } finally {
       currencyLoading.value = false;
+    }
+    return;
+  }
+
+  if (activeTab.value === 'language') {
+    localeLoading.value = true;
+    try {
+      const loaded = await GetLocale() || 'en-US';
+      localeCode.value = setLocale(loaded);
+    } catch (err) {
+      console.error('Error loading locale settings:', err);
+      showFeedback(t('settings.languageLoadError'), 'error');
+    } finally {
+      localeLoading.value = false;
     }
     return;
   }
@@ -548,6 +595,25 @@ async function saveCurrencyCode(newCurrencyCode) {
     await loadData();
   } finally {
     currencySaving.value = false;
+  }
+}
+
+async function saveLocale(newLocale) {
+  if (localeSaving.value || !newLocale) return;
+
+  localeSaving.value = true;
+  try {
+    await SetLocale(newLocale);
+    localeCode.value = setLocale(newLocale);
+    emit('locale-changed', localeCode.value);
+    const label = localeOptions.find(item => item.code === localeCode.value)?.name || localeCode.value;
+    showFeedback(t('settings.languageSaved', { name: label }), 'success');
+  } catch (err) {
+    console.error('Error saving locale settings:', err);
+    showFeedback(t('settings.languageSaveError'), 'error');
+    await loadData();
+  } finally {
+    localeSaving.value = false;
   }
 }
 

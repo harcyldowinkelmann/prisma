@@ -2,16 +2,16 @@
   <v-container fluid class="pa-4">
     <v-card rounded="lg">
       <v-card-title class="pa-4">
-        <div class="text-h5">Planning</div>
+        <div class="text-h5">{{ t('planning.title') }}</div>
         <div class="text-body-2 text-medium-emphasis">
-          Plan category limits, installment purchases, and recurring transactions.
+          {{ t('planning.subtitle') }}
         </div>
       </v-card-title>
 
       <v-tabs v-model="activeSection" color="primary">
-        <v-tab value="budgets">Monthly Budgets</v-tab>
-        <v-tab value="recurring">Recurring Transactions</v-tab>
-        <v-tab value="installments">Installment Plans</v-tab>
+        <v-tab value="budgets">{{ t('planning.budgetsTab') }}</v-tab>
+        <v-tab value="recurring">{{ t('planning.recurringTab') }}</v-tab>
+        <v-tab value="installments">{{ t('planning.installmentsTab') }}</v-tab>
       </v-tabs>
       <v-divider></v-divider>
 
@@ -40,10 +40,10 @@
                 :loading="loading"
                 @click="copyPreviousMonthBudgets"
               >
-                Copy Previous Month
+                {{ t('planning.copyPreviousMonth') }}
               </v-btn>
               <v-btn icon="mdi-chevron-left" variant="text" aria-label="Previous month" @click="changeBudgetMonth(-1)"></v-btn>
-              <v-btn prepend-icon="mdi-calendar-today" variant="text" @click="goToCurrentBudgetMonth">Current Month</v-btn>
+              <v-btn prepend-icon="mdi-calendar-today" variant="text" @click="goToCurrentBudgetMonth">{{ t('metrics.currentMonth') }}</v-btn>
               <v-btn icon="mdi-chevron-right" variant="text" aria-label="Next month" @click="changeBudgetMonth(1)"></v-btn>
             </div>
 
@@ -266,7 +266,7 @@
                   </td>
                   <td>{{ schedule.category }}</td>
                   <td class="text-capitalize">{{ schedule.frequency }}</td>
-                  <td>{{ schedule.start_date }} → {{ schedule.end_date || 'No end date' }}</td>
+                  <td>{{ formatDate(schedule.start_date) }} → {{ schedule.end_date ? formatDate(schedule.end_date) : 'No end date' }}</td>
                   <td>
                     <v-chip :color="schedule.active ? 'success' : undefined" size="small" variant="tonal">
                       {{ schedule.active ? 'Active' : 'Stopped' }}
@@ -335,6 +335,7 @@ import {
   UpdateRecurringSchedule,
 } from '../../wailsjs/go/main/App';
 import { centsToDecimalString, formatCurrencyFromCents, getCurrencySymbol } from '../utils/currency';
+import { formatDisplayDate, formatMonthYear, t } from '../utils/i18n';
 
 const props = defineProps({
   currencyCode: { type: String, default: 'USD' },
@@ -376,19 +377,17 @@ const frequencyOptions = [
 const currencySymbol = computed(() => getCurrencySymbol(props.currencyCode));
 const expenseCategories = computed(() => categories.value.filter(category => category.type === -1));
 const budgetMonth = computed(() => localDate(selectedBudgetMonth.value).slice(0, 7));
-const budgetPeriodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
-  month: 'long', year: 'numeric',
-}).format(selectedBudgetMonth.value));
-const previousBudgetPeriodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
-  month: 'long', year: 'numeric',
-}).format(new Date(selectedBudgetMonth.value.getFullYear(), selectedBudgetMonth.value.getMonth() - 1, 1)));
+const budgetPeriodTitle = computed(() => formatMonthYear(selectedBudgetMonth.value));
+const previousBudgetPeriodTitle = computed(() => formatMonthYear(
+  new Date(selectedBudgetMonth.value.getFullYear(), selectedBudgetMonth.value.getMonth() - 1, 1),
+));
 const totalBudgetCents = computed(() => budgetSummaries.value.reduce((total, item) => total + Number(item.limit_cents || 0), 0));
 const totalSpentCents = computed(() => budgetSummaries.value.reduce((total, item) => total + Number(item.spent_cents || 0), 0));
 const budgetCards = computed(() => [
-  { title: 'Total Budget', value: formatMoney(totalBudgetCents.value), color: 'primary' },
-  { title: 'Budgeted Spending', value: formatMoney(totalSpentCents.value), color: 'warning' },
+  { title: t('planning.totalBudget'), value: formatMoney(totalBudgetCents.value), color: 'primary' },
+  { title: t('planning.budgetedSpending'), value: formatMoney(totalSpentCents.value), color: 'warning' },
   {
-    title: 'Remaining',
+    title: t('planning.remaining'),
     value: formatMoney(totalBudgetCents.value - totalSpentCents.value),
     color: totalSpentCents.value > totalBudgetCents.value && totalBudgetCents.value > 0 ? 'error' : 'success',
   },
@@ -412,6 +411,10 @@ function endOfCurrentMonth() {
 
 function formatMoney(valueCents) {
   return formatCurrencyFromCents(valueCents, props.currencyCode);
+}
+
+function formatDate(isoDate) {
+  return formatDisplayDate(isoDate);
 }
 
 function formatPercentage(value) {

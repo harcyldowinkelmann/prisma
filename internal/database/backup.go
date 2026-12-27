@@ -465,6 +465,10 @@ func validateBackup(backup models.BackupData) error {
 			if !supportedCurrencyCodes[setting.Value] {
 				return fmt.Errorf("backup contains an unsupported currency code")
 			}
+		case localeSettingKey:
+			if !supportedLocales[setting.Value] {
+				return fmt.Errorf("backup contains an unsupported locale")
+			}
 		case notificationsEnabledSettingKey:
 			if _, err := strconv.ParseBool(setting.Value); err != nil {
 				return fmt.Errorf("backup contains an invalid notification setting")

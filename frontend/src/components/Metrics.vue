@@ -2,7 +2,7 @@
   <v-container fluid>
     <v-sheet class="pa-4 border-sm" rounded="lg">
       <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
-        <h2>{{ periodTitle }} Metrics</h2>
+        <h2>{{ t('metrics.title', { period: periodTitle }) }}</h2>
 
         <div class="d-flex align-center ga-1">
           <v-btn
@@ -19,7 +19,7 @@
             size="small"
             @click="goToCurrentMonth"
           >
-            Current Month
+            {{ t('metrics.currentMonth') }}
           </v-btn>
           <v-btn
             icon="mdi-chevron-right"
@@ -68,6 +68,7 @@
 <script setup>
 import { computed } from 'vue';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { formatMonthYear, t } from '../utils/i18n';
 import { startOfMonth } from '../utils/month';
 
 const props = defineProps({
@@ -96,39 +97,36 @@ const props = defineProps({
 const emit = defineEmits(['update:selectedMonth']);
 const metrics = computed(() => ({ ...emptyMetrics(), ...props.metrics }));
 
-const periodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
-  month: 'long',
-  year: 'numeric',
-}).format(props.selectedMonth));
+const periodTitle = computed(() => formatMonthYear(props.selectedMonth));
 
 const metricCards = computed(() => [
   {
-    title: 'Received Income',
+    title: t('metrics.receivedIncome'),
     value: formatMoney(metrics.value.received_income_cents),
     color: 'success',
   },
   {
-    title: 'Paid Expenses',
+    title: t('metrics.paidExpenses'),
     value: formatMoney(metrics.value.paid_expenses_cents),
     color: 'warning',
   },
   {
-    title: 'Actual Balance',
+    title: t('metrics.actualBalance'),
     value: formatMoney(metrics.value.actual_balance_cents),
     color: metrics.value.actual_balance_cents >= 0 ? 'success' : 'error',
   },
   {
-    title: 'Pending Expenses',
+    title: t('metrics.pendingExpenses'),
     value: formatMoney(metrics.value.pending_expenses_cents),
     color: 'warning',
   },
   {
-    title: 'Expected Balance',
+    title: t('metrics.expectedBalance'),
     value: formatMoney(metrics.value.expected_balance_cents),
     color: metrics.value.expected_balance_cents >= 0 ? 'primary' : 'error',
   },
   {
-    title: 'Income Spent',
+    title: t('metrics.incomeSpent'),
     value: metrics.value.has_received_income
       ? `${Number(metrics.value.income_spent_percentage).toFixed(1)}%`
       : 'N/A',

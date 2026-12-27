@@ -3,17 +3,17 @@
     <v-card>
       <v-card-title class="d-flex flex-wrap align-center ga-3 pa-4">
         <div>
-          <div class="text-h6">All Transactions</div>
+          <div class="text-h6">{{ t('transactions.title') }}</div>
           <div class="text-caption text-medium-emphasis">
             {{ rangeSummary }}
           </div>
         </div>
         <v-spacer></v-spacer>
         <v-btn variant="tonal" prepend-icon="mdi-bank-transfer-in" @click="statementDialogOpen = true">
-          Import Statement
+          {{ t('transactions.importStatement') }}
         </v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="emit('request-add')">
-          New Transaction
+          {{ t('transactions.newTransaction') }}
         </v-btn>
         <v-btn
           icon="mdi-refresh"
@@ -33,7 +33,7 @@
             <v-text-field
               v-model="search"
               prepend-inner-icon="mdi-magnify"
-              label="Search transactions"
+              :label="t('transactions.search')"
               variant="outlined"
               density="compact"
               clearable
@@ -44,7 +44,7 @@
             <v-select
               v-model="selectedCategory"
               :items="categoryOptions"
-              label="Category"
+              :label="t('transactions.category')"
               variant="outlined"
               density="compact"
               clearable
@@ -57,7 +57,7 @@
               :items="reconciliationOptions"
               item-title="title"
               item-value="value"
-              label="Reconciliation"
+              :label="t('transactions.reconciliation')"
               variant="outlined"
               density="compact"
               hide-details
@@ -69,7 +69,7 @@
               :items="statusOptions"
               item-title="title"
               item-value="value"
-              label="Status"
+              :label="t('transactions.status')"
               variant="outlined"
               density="compact"
               hide-details
@@ -78,7 +78,7 @@
           <v-col cols="12" sm="6" md="1">
             <v-text-field
               v-model="startDate"
-              label="From"
+              :label="t('common.from')"
               type="date"
               variant="outlined"
               density="compact"
@@ -88,7 +88,7 @@
           <v-col cols="12" sm="6" md="1">
             <v-text-field
               v-model="endDate"
-              label="To"
+              :label="t('common.to')"
               type="date"
               variant="outlined"
               density="compact"
@@ -102,7 +102,7 @@
             <v-select
               v-model="selectedSubcategory"
               :items="subcategoryOptions"
-              label="Subcategory"
+              :label="t('transactions.subcategory')"
               variant="outlined"
               density="compact"
               clearable
@@ -113,7 +113,7 @@
             <v-select
               v-model="selectedPaymentMethod"
               :items="paymentMethodOptions"
-              label="Payment Method"
+              :label="t('transactions.paymentMethod')"
               variant="outlined"
               density="compact"
               clearable
@@ -124,7 +124,7 @@
             <v-select
               v-model="selectedTag"
               :items="tagOptions"
-              label="Tag"
+              :label="t('transactions.tag')"
               variant="outlined"
               density="compact"
               clearable
@@ -135,7 +135,7 @@
             <v-text-field
               v-model="minAmount"
               :prefix="currencySymbol"
-              label="Min amount"
+              :label="t('transactions.minAmount')"
               type="number"
               min="0"
               step="0.01"
@@ -149,7 +149,7 @@
             <v-text-field
               v-model="maxAmount"
               :prefix="currencySymbol"
-              label="Max amount"
+              :label="t('transactions.maxAmount')"
               type="number"
               min="0"
               step="0.01"
@@ -165,7 +165,7 @@
               :items="pageSizeOptions"
               item-title="title"
               item-value="value"
-              label="Per page"
+              :label="t('transactions.perPage')"
               variant="outlined"
               density="compact"
               hide-details
@@ -181,7 +181,7 @@
             :disabled="!hasActiveFilters"
             @click="clearFilters"
           >
-            Clear Filters
+            {{ t('transactions.clearFilters') }}
           </v-btn>
         </div>
 
@@ -386,6 +386,7 @@ import {
   SetTransactionReconciled,
 } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents, getCurrencySymbol } from '../utils/currency';
+import { formatDisplayDate, t } from '../utils/i18n';
 import StatementImportDialog from './StatementImportDialog.vue';
 
 const props = defineProps({
@@ -628,15 +629,12 @@ function formatMoney(valueCents) {
 }
 
 function formatDate(isoDate) {
-  if (!isoDate) return '';
-  const [year, month, day] = isoDate.split('-');
-  if (!year || !month || !day) return isoDate;
-  return `${month}/${day}/${year}`;
+  return formatDisplayDate(isoDate);
 }
 
 function getStatusLabel(transaction) {
-  if (!transaction.active) return 'Archived';
-  return transaction.is_paid ? 'Paid' : 'Pending';
+  if (!transaction.active) return t('column.archived');
+  return transaction.is_paid ? t('column.paid') : t('column.pending');
 }
 
 function getStatusColor(transaction) {

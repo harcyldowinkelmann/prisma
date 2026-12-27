@@ -84,7 +84,7 @@
 
     <v-card-text class="pa-0 flex-grow-1 overflow-y-auto" style="min-height: 150px; max-height: 500px;">
       <div v-if="!visibleItems.length" class="pa-4 text-caption text-disabled text-center">
-        {{ paymentFilter === 'all' ? 'No transactions.' : 'No transactions match this filter.' }}
+        {{ paymentFilter === 'all' ? t('column.noTransactions') : t('column.noFilteredTransactions') }}
       </div>
 
       <v-expansion-panels v-else variant="accordion" class="custom-panels" multiple>
@@ -119,7 +119,7 @@
               <v-col cols="6" v-if="item?.payment_method"><strong>Payment:</strong> {{ item.payment_method }}</v-col>
             </v-row>
             <v-row dense class="text-caption">
-              <v-col cols="6"><strong>Status:</strong> {{ item?.is_paid ? 'Paid' : 'Pending' }}</v-col>
+              <v-col cols="6"><strong>Status:</strong> {{ item?.is_paid ? t('column.paid') : t('column.pending') }}</v-col>
               <v-col cols="6"><strong>Date:</strong> {{ formatDate(item?.date) }}</v-col>
             </v-row>
             <v-row v-if="item?.installments || item?.tags" dense class="text-caption">
@@ -128,8 +128,8 @@
             </v-row>
             <v-divider class="my-2"></v-divider>
             <div class="d-flex justify-end">
-              <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-pencil" @click.stop="onEditClick(item)">Edit</v-btn>
-              <v-btn size="small" variant="text" color="error" prepend-icon="mdi-eye-off" @click.stop="onInactivateClick(item)">Archive</v-btn>
+              <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-pencil" @click.stop="onEditClick(item)">{{ t('common.edit') }}</v-btn>
+              <v-btn size="small" variant="text" color="error" prepend-icon="mdi-eye-off" @click.stop="onInactivateClick(item)">{{ t('common.archive') }}</v-btn>
             </div>
           </v-expansion-panel-text>
         </v-expansion-panel>
@@ -139,7 +139,7 @@
     <v-divider></v-divider>
 
     <v-card-actions class="pa-4 bg-surface-light">
-      <strong>{{ paymentFilter === 'all' ? 'Total' : 'Filtered total' }}</strong>
+      <strong>{{ paymentFilter === 'all' ? t('column.total') : t('column.filteredTotal') }}</strong>
       <v-spacer></v-spacer>
       <strong>{{ formatMoney(totalValue) }}</strong>
     </v-card-actions>
@@ -149,6 +149,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { formatDisplayDate, t } from '../utils/i18n';
 
 const props = defineProps({
   title: {
@@ -180,11 +181,11 @@ const safeItems = computed(() => {
   return props.items.filter(i => i != null);
 });
 
-const paymentFilterOptions = [
-  { title: 'All transactions', value: 'all' },
-  { title: 'Paid', value: 'paid' },
-  { title: 'Pending', value: 'pending' },
-];
+const paymentFilterOptions = computed(() => [
+  { title: t('column.allTransactions'), value: 'all' },
+  { title: t('column.paid'), value: 'paid' },
+  { title: t('column.pending'), value: 'pending' },
+]);
 const paymentFilter = ref('all');
 const visibleItems = computed(() => {
   if (paymentFilter.value === 'all') return safeItems.value;
@@ -216,10 +217,7 @@ function formatMoney(valueCents) {
 }
 
 function formatDate(isoDate) {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[1]}/${parts[2]}/${parts[0]}`;
+  return formatDisplayDate(isoDate);
 }
 </script>
 

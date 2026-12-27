@@ -25,21 +25,21 @@
             size="small"
             @click="goToCurrentMonth"
           >
-            Current Month
+            {{ t('metrics.currentMonth') }}
           </v-btn>
           <v-btn
             variant="text"
             size="small"
             @click="selectRecentMonths(6)"
           >
-            6 Months
+            {{ t('reports.months6') }}
           </v-btn>
           <v-btn
             variant="text"
             size="small"
             @click="selectRecentMonths(12)"
           >
-            12 Months
+            {{ t('reports.months12') }}
           </v-btn>
           <v-btn
             icon="mdi-chevron-right"
@@ -53,9 +53,9 @@
       </v-card-title>
 
       <v-tabs v-model="reportMode" density="compact" color="primary" class="px-2">
-        <v-tab value="expenses" prepend-icon="mdi-cash-minus">Expenses</v-tab>
-        <v-tab value="income" prepend-icon="mdi-cash-plus">Income</v-tab>
-        <v-tab value="cashflow" prepend-icon="mdi-chart-bar">Cash Flow</v-tab>
+        <v-tab value="expenses" prepend-icon="mdi-cash-minus">{{ t('reports.expensesTab') }}</v-tab>
+        <v-tab value="income" prepend-icon="mdi-cash-plus">{{ t('reports.incomeTab') }}</v-tab>
+        <v-tab value="cashflow" prepend-icon="mdi-chart-bar">{{ t('reports.cashflowTab') }}</v-tab>
       </v-tabs>
       <v-divider></v-divider>
 
@@ -86,7 +86,7 @@
             </v-col>
             <v-col>
               <v-btn color="primary" block height="40" :disabled="!hasValidRange" @click="loadReport">
-                Apply Period
+                {{ t('reports.applyPeriod') }}
               </v-btn>
             </v-col>
           </v-row>
@@ -470,6 +470,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { GetCashFlowReport, GetIncomeReport, GetSpendingReport } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { formatShortMonthYear, t } from '../utils/i18n';
 
 const props = defineProps({
   currencyCode: {
@@ -501,11 +502,11 @@ const cashFlow = ref(emptyCashFlow(currentRange.startDate, currentRange.endDate)
 let reportRequestId = 0;
 
 const isIncomeMode = computed(() => reportMode.value === 'income');
-const settledLabel = computed(() => (isIncomeMode.value ? 'Received' : 'Paid'));
+const settledLabel = computed(() => (isIncomeMode.value ? t('reports.received') : t('column.paid')));
 const headerTitle = computed(() => {
-  if (reportMode.value === 'income') return 'Income Overview';
-  if (reportMode.value === 'cashflow') return 'Cash Flow & Monthly Trend';
-  return 'Spending Overview';
+  if (reportMode.value === 'income') return t('reports.incomeOverview');
+  if (reportMode.value === 'cashflow') return t('reports.cashflowOverview');
+  return t('reports.spendingOverview');
 });
 const headerDescription = computed(() => {
   if (reportMode.value === 'income') return 'Track where your income came from and how much has been received.';
@@ -613,7 +614,7 @@ const insightItems = computed(() => [
 
 const summaryCards = computed(() => [
   {
-    title: isIncomeMode.value ? 'Total Income' : 'Total Expenses',
+    title: isIncomeMode.value ? t('reports.totalIncome') : t('reports.totalExpenses'),
     value: formatMoney(report.value.total_expenses_cents),
     color: isIncomeMode.value ? 'success' : 'error',
     icon: isIncomeMode.value ? 'mdi-cash-plus' : 'mdi-cash-minus',
@@ -755,9 +756,7 @@ function monthRange(date) {
 }
 
 function formatMonthLabel(yearMonth) {
-  const [year, month] = String(yearMonth || '').split('-').map(Number);
-  if (!year || !month) return yearMonth;
-  return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(year, month - 1, 1));
+  return formatShortMonthYear(yearMonth);
 }
 
 function formatMoney(valueCents) {

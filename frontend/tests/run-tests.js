@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url';
 
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { centsToDecimalString, formatCurrencyFromCents } from '../src/utils/currency.js';
-import './dashboard-tests.js';
-import './statement-import-tests.js';
-import './recurring-planning-tests.js';
-import './installment-planning-tests.js';
-import './settings-tests.js';
-import './reports-tests.js';
-import './transactions-tests.js';
+
+await import('./dashboard-tests.js');
+await import('./statement-import-tests.js');
+await import('./recurring-planning-tests.js');
+await import('./installment-planning-tests.js');
+await import('./settings-tests.js');
+await import('./reports-tests.js');
+await import('./transactions-tests.js');
+await import('./i18n-tests.js');
 
 assert.equal(centsToDecimalString(1), '0.01');
 assert.equal(centsToDecimalString(10), '0.10');

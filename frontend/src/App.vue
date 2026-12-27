@@ -9,11 +9,11 @@
           align-tabs="center"
           class="app-navigation"
         >
-          <v-tab value="dashboard">Dashboard</v-tab>
-          <v-tab value="metrics">Metrics & Reports</v-tab>
-          <v-tab value="transactions">All Transactions</v-tab>
-          <v-tab value="planning">Planning</v-tab>
-          <v-tab value="settings">Settings</v-tab>
+          <v-tab value="dashboard">{{ t('nav.dashboard') }}</v-tab>
+          <v-tab value="metrics">{{ t('nav.metrics') }}</v-tab>
+          <v-tab value="transactions">{{ t('nav.transactions') }}</v-tab>
+          <v-tab value="planning">{{ t('nav.planning') }}</v-tab>
+          <v-tab value="settings">{{ t('nav.settings') }}</v-tab>
         </v-tabs>
 
         <!-- DYNAMIC CONTENT (Changes with the selected tab) -->
@@ -32,7 +32,7 @@
               <!-- Header for Dashboard with Add Column Button -->
               <div class="d-flex justify-start mb-4">
                 <v-btn color="primary" prepend-icon="mdi-plus" @click="$refs.categoryModalRef.open()">
-                  Add Column
+                  {{ t('dashboard.addColumn') }}
                 </v-btn>
               </div>
 
@@ -144,9 +144,10 @@ import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
 import { ref, onMounted, onUnmounted, watch } from 'vue';
-import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, SoftDeleteCategory, ReorderCategories } from '../wailsjs/go/main/App';
+import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, GetLocale, SoftDeleteCategory, ReorderCategories } from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
 import { getMonthRange, startOfMonth } from './utils/month';
+import { setLocale, t } from './utils/i18n';
 
 const activeTab = ref('dashboard');
 const isModalOpen = ref(false);
@@ -334,6 +335,15 @@ async function loadCurrency() {
   }
 }
 
+async function loadLocale() {
+  if (typeof GetLocale !== 'function') return;
+  try {
+    setLocale(await GetLocale() || 'en-US');
+  } catch (err) {
+    console.error('Failed to load locale settings:', err);
+  }
+}
+
 async function restoreTransaction(uuid) {
   if (!confirm('Restore this transaction and include it in the dashboard totals?')) return;
 
@@ -352,6 +362,7 @@ function onCurrencyChanged(newCurrencyCode) {
 
 async function onDataRestored() {
   await loadCurrency();
+  await loadLocale();
   await loadAllData();
   planningRestoreVersion.value += 1;
 }
@@ -360,6 +371,7 @@ onMounted(() => {
   unsubscribeFromRecurringGeneration = EventsOn('recurring-transactions-generated', loadAllData);
   loadAllData();
   loadCurrency();
+  loadLocale();
 });
 
 onUnmounted(() => unsubscribeFromRecurringGeneration?.());

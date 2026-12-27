@@ -26,7 +26,13 @@ const transactionColumns = `uuid, description, amount_cents, date, category, sub
 const (
 	notificationsEnabledSettingKey = "notifications_enabled"
 	currencyCodeSettingKey         = "currency_code"
+	localeSettingKey               = "locale"
 )
+
+var supportedLocales = map[string]bool{
+	"en-US": true,
+	"pt-BR": true,
+}
 
 var supportedCurrencyCodes = map[string]bool{
 	"AUD": true,
@@ -1604,6 +1610,43 @@ func (r *Repository) SetCurrencyCode(currencyCode string) error {
 	)
 	if err != nil {
 		return fmt.Errorf("error updating currency settings: %w", err)
+	}
+	return nil
+}
+
+// GetLocale returns the persisted interface locale, defaulting to en-US when unset.
+func (r *Repository) GetLocale() (string, error) {
+	var locale string
+	err := r.db.QueryRow(
+		"SELECT value FROM app_settings WHERE key = ?;",
+		localeSettingKey,
+	).Scan(&locale)
+	if err == sql.ErrNoRows {
+		return "en-US", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("error reading locale settings: %w", err)
+	}
+	if !supportedLocales[locale] {
+		return "", fmt.Errorf("unsupported stored locale: %s", locale)
+	}
+	return locale, nil
+}
+
+// SetLocale persists the interface locale used for language, dates, and currency formatting.
+func (r *Repository) SetLocale(locale string) error {
+	locale = strings.TrimSpace(locale)
+	if !supportedLocales[locale] {
+		return fmt.Errorf("unsupported locale: %s", locale)
+	}
+	_, err := r.db.Exec(
+		`INSERT INTO app_settings (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+		localeSettingKey,
+		locale,
+	)
+	if err != nil {
+		return fmt.Errorf("error updating locale settings: %w", err)
 	}
 	return nil
 }

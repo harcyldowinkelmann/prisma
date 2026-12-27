@@ -435,6 +435,16 @@ func (a *App) SetCurrencyCode(currencyCode string) error {
 	return a.db.SetCurrencyCode(currencyCode)
 }
 
+// GetLocale returns the locale selected for language, dates, and monetary formatting.
+func (a *App) GetLocale() (string, error) {
+	return a.db.GetLocale()
+}
+
+// SetLocale persists the locale selected for language, dates, and monetary formatting.
+func (a *App) SetLocale(locale string) error {
+	return a.db.SetLocale(locale)
+}
+
 // ExportTransactionsCSV saves every active and archived transaction to a spreadsheet-friendly file.
 func (a *App) ExportTransactionsCSV() (string, error) {
 	content, err := a.db.BuildTransactionsCSV()

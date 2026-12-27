@@ -2108,6 +2108,47 @@ func TestReorderCategoriesPersistsOrderAcrossQueriesAndBackupRestore(t *testing.
 	}
 }
 
+func TestLocalePersistenceAndBackupValidation(t *testing.T) {
+	repo := newTestRepository(t)
+
+	locale, err := repo.GetLocale()
+	if err != nil || locale != "en-US" {
+		t.Fatalf("expected default locale en-US, got %q, %v", locale, err)
+	}
+	if err := repo.SetLocale("fr-FR"); err == nil {
+		t.Fatal("expected unsupported locale to be rejected")
+	}
+	if err := repo.SetLocale("pt-BR"); err != nil {
+		t.Fatalf("set pt-BR locale: %v", err)
+	}
+	locale, err = repo.GetLocale()
+	if err != nil || locale != "pt-BR" {
+		t.Fatalf("expected stored locale pt-BR, got %q, %v", locale, err)
+	}
+
+	backup, err := repo.BuildBackup(time.Now())
+	if err != nil {
+		t.Fatalf("build backup with locale: %v", err)
+	}
+	restoredRepo := newTestRepository(t)
+	if err := restoredRepo.RestoreBackup(backup); err != nil {
+		t.Fatalf("restore backup with locale: %v", err)
+	}
+	restoredLocale, err := restoredRepo.GetLocale()
+	if err != nil || restoredLocale != "pt-BR" {
+		t.Fatalf("expected restored locale pt-BR, got %q, %v", restoredLocale, err)
+	}
+
+	for index := range backup.AppSettings {
+		if backup.AppSettings[index].Key == localeSettingKey {
+			backup.AppSettings[index].Value = "invalid-locale"
+		}
+	}
+	if err := restoredRepo.RestoreBackup(backup); err == nil {
+		t.Fatal("expected backup with unsupported locale to be rejected")
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

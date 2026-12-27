@@ -42,6 +42,8 @@ export function GetIncomeReport(arg1:string,arg2:string):Promise<models.Spending
 
 export function GetInstallmentPlans():Promise<Array<models.InstallmentPlan>>;
 
+export function GetLocale():Promise<string>;
+
 export function GetNotificationsEnabled():Promise<boolean>;
 
 export function GetNotificationsSupported():Promise<boolean>;
@@ -89,6 +91,8 @@ export function SaveInstallmentTransactions(arg1:string,arg2:string,arg3:string,
 export function SaveTransaction(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:boolean):Promise<string>;
 
 export function SetCurrencyCode(arg1:string):Promise<void>;
+
+export function SetLocale(arg1:string):Promise<void>;
 
 export function SetNotificationsEnabled(arg1:boolean):Promise<void>;
 

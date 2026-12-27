@@ -32,7 +32,7 @@
                 :disabled="loading"
                 @click="openBulkEdit(plan)"
               >
-                Edit Future ({{ futureEditableCount(plan) }})
+                {{ t('planning.editFuture', { count: futureEditableCount(plan) }) }}
               </v-btn>
               <v-btn
                 v-if="archivableCount(plan) > 0"
@@ -43,7 +43,7 @@
                 :disabled="loading"
                 @click="archiveRemaining(plan)"
               >
-                Archive Remaining ({{ archivableCount(plan) }})
+                {{ t('planning.archiveRemaining', { count: archivableCount(plan) }) }}
               </v-btn>
             </div>
 
@@ -62,7 +62,7 @@
                 <tr v-for="installment in plan.installments" :key="installment.id" :class="{ 'archived-installment': !installment.active }">
                   <td>{{ installment.installments }}</td>
                   <td>{{ installment.description }}</td>
-                  <td class="text-no-wrap">{{ installment.date }}</td>
+                  <td class="text-no-wrap">{{ formatDate(installment.date) }}</td>
                   <td class="text-right text-no-wrap">{{ formatMoney(installment.amount_cents) }}</td>
                   <td>
                     <div class="d-flex flex-wrap ga-1 py-1">
@@ -198,6 +198,7 @@ import {
   UpdateFutureInstallments,
 } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
+import { formatDisplayDate, t } from '../utils/i18n';
 import { formatLocalDate } from '../utils/month';
 
 const props = defineProps({
@@ -264,7 +265,7 @@ function planSummary(plan) {
   const paidCount = rows.filter(item => item.active && item.is_paid).length;
   const pendingCount = rows.filter(item => item.active && !item.is_paid).length;
   const archivedCount = rows.filter(item => !item.active).length;
-  const parts = [`${rows.length} installments`, rows[0].date, `${paidCount} paid`, `${pendingCount} pending`];
+  const parts = [`${rows.length} installments`, formatDisplayDate(rows[0].date), `${paidCount} paid`, `${pendingCount} pending`];
   if (archivedCount > 0) parts.push(`${archivedCount} archived`);
   return parts.join(' · ');
 }
@@ -400,6 +401,10 @@ async function archiveRemaining(plan) {
 
 function formatMoney(cents) {
   return formatCurrencyFromCents(cents, props.currencyCode);
+}
+
+function formatDate(isoDate) {
+  return formatDisplayDate(isoDate);
 }
 
 onMounted(loadPlans);
