@@ -18,6 +18,10 @@ export function ArchiveRemainingInstallments(arg1) {
   return window['go']['main']['App']['ArchiveRemainingInstallments'](arg1);
 }
 
+export function CopyBudgetsFromPreviousMonth(arg1) {
+  return window['go']['main']['App']['CopyBudgetsFromPreviousMonth'](arg1);
+}
+
 export function CreateBackup() {
   return window['go']['main']['App']['CreateBackup']();
 }

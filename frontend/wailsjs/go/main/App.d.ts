@@ -10,6 +10,8 @@ export function AddSetting(arg1:string,arg2:string):Promise<void>;
 
 export function ArchiveRemainingInstallments(arg1:string):Promise<number>;
 
+export function CopyBudgetsFromPreviousMonth(arg1:string):Promise<number>;
+
 export function CreateBackup():Promise<string>;
 
 export function DeleteBudget(arg1:string,arg2:string):Promise<void>;

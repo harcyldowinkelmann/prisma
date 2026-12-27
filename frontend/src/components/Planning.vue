@@ -32,6 +32,16 @@
                 <div class="text-caption text-medium-emphasis">Active expenses, whether paid or pending, count toward the limit.</div>
               </div>
               <v-spacer></v-spacer>
+              <v-btn
+                v-if="expenseCategories.length > 0"
+                prepend-icon="mdi-content-copy"
+                variant="tonal"
+                size="small"
+                :loading="loading"
+                @click="copyPreviousMonthBudgets"
+              >
+                Copy Previous Month
+              </v-btn>
               <v-btn icon="mdi-chevron-left" variant="text" aria-label="Previous month" @click="changeBudgetMonth(-1)"></v-btn>
               <v-btn prepend-icon="mdi-calendar-today" variant="text" @click="goToCurrentBudgetMonth">Current Month</v-btn>
               <v-btn icon="mdi-chevron-right" variant="text" aria-label="Next month" @click="changeBudgetMonth(1)"></v-btn>
@@ -312,6 +322,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import InstallmentPlans from './InstallmentPlans.vue';
 import {
   AddRecurringSchedule,
+  CopyBudgetsFromPreviousMonth,
   DeleteBudget,
   GenerateRecurringTransactions,
   GetBudgetSummaries,
@@ -368,6 +379,9 @@ const budgetMonth = computed(() => localDate(selectedBudgetMonth.value).slice(0,
 const budgetPeriodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
   month: 'long', year: 'numeric',
 }).format(selectedBudgetMonth.value));
+const previousBudgetPeriodTitle = computed(() => new Intl.DateTimeFormat('en-US', {
+  month: 'long', year: 'numeric',
+}).format(new Date(selectedBudgetMonth.value.getFullYear(), selectedBudgetMonth.value.getMonth() - 1, 1)));
 const totalBudgetCents = computed(() => budgetSummaries.value.reduce((total, item) => total + Number(item.limit_cents || 0), 0));
 const totalSpentCents = computed(() => budgetSummaries.value.reduce((total, item) => total + Number(item.spent_cents || 0), 0));
 const budgetCards = computed(() => [
@@ -485,6 +499,25 @@ async function deleteCategoryBudget(categoryName) {
   } catch (error) {
     console.error('Failed to delete budget:', error);
     errorMessage.value = 'Could not delete the budget.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function copyPreviousMonthBudgets() {
+  if (loading.value) return;
+  loading.value = true;
+  errorMessage.value = '';
+  successMessage.value = '';
+  try {
+    const copiedCount = await CopyBudgetsFromPreviousMonth(budgetMonth.value);
+    await loadBudgets();
+    successMessage.value = copiedCount > 0
+      ? `Copied ${copiedCount} budget${copiedCount === 1 ? '' : 's'} from ${previousBudgetPeriodTitle.value}.`
+      : `All budgets from ${previousBudgetPeriodTitle.value} are already set for ${budgetPeriodTitle.value}.`;
+  } catch (error) {
+    console.error('Failed to copy previous month budgets:', error);
+    errorMessage.value = 'Could not copy budgets from the previous month. ' + String(error);
   } finally {
     loading.value = false;
   }

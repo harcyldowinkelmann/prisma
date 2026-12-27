@@ -623,6 +623,10 @@ func (a *App) DeleteBudget(month string, category string) error {
 	return a.db.DeleteBudget(month, category)
 }
 
+func (a *App) CopyBudgetsFromPreviousMonth(month string) (int, error) {
+	return a.db.CopyBudgetsFromPreviousMonth(month)
+}
+
 func (a *App) GetBudgetSummaries(month string) ([]models.BudgetSummary, error) {
 	return a.db.GetBudgetSummaries(month)
 }

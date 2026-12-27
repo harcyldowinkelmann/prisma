@@ -1745,6 +1745,65 @@ func TestStatementImportUsesRowMetadataOverridesAndDefaults(t *testing.T) {
 	}
 }
 
+func TestCopyBudgetsFromPreviousMonthCopiesActiveExpenseBudgetsWithoutOverwriting(t *testing.T) {
+	repo := newTestRepository(t)
+
+	if _, err := repo.CopyBudgetsFromPreviousMonth("bad-month"); err == nil {
+		t.Fatal("expected invalid month to fail")
+	}
+	if _, err := repo.CopyBudgetsFromPreviousMonth("2027-01"); err == nil || !strings.Contains(err.Error(), "2026-12") {
+		t.Fatalf("expected missing previous month budgets error, got: %v", err)
+	}
+
+	if err := repo.AddCategory("Old Bills", -1); err != nil {
+		t.Fatalf("add expense category: %v", err)
+	}
+	if err := repo.SaveBudget("2026-12", "Fixed Expenses", 100000); err != nil {
+		t.Fatalf("save Dec Fixed Expenses budget: %v", err)
+	}
+	if err := repo.SaveBudget("2026-12", "Variable Expenses", 50000); err != nil {
+		t.Fatalf("save Dec Variable Expenses budget: %v", err)
+	}
+	if err := repo.SaveBudget("2026-12", "Old Bills", 20000); err != nil {
+		t.Fatalf("save Dec Old Bills budget: %v", err)
+	}
+	var oldBillsID string
+	if err := repo.db.QueryRow("SELECT uuid FROM categories WHERE name = ?;", "Old Bills").Scan(&oldBillsID); err != nil {
+		t.Fatalf("read Old Bills category: %v", err)
+	}
+	if err := repo.SoftDeleteCategory(oldBillsID); err != nil {
+		t.Fatalf("archive Old Bills category: %v", err)
+	}
+
+	// Pre-existing limit in January must not be overwritten.
+	if err := repo.SaveBudget("2027-01", "Fixed Expenses", 120000); err != nil {
+		t.Fatalf("save Jan Fixed Expenses budget: %v", err)
+	}
+
+	copied, err := repo.CopyBudgetsFromPreviousMonth("2027-01")
+	if err != nil || copied != 1 {
+		t.Fatalf("expected 1 missing active budget copied across year rollover, got %d, %v", copied, err)
+	}
+
+	summaries, err := repo.GetBudgetSummaries("2027-01")
+	if err != nil || len(summaries) != 2 {
+		t.Fatalf("expected 2 budgets in 2027-01, got %#v, %v", summaries, err)
+	}
+	byCategory := make(map[string]int64, len(summaries))
+	for _, summary := range summaries {
+		byCategory[summary.Category] = summary.LimitCents
+	}
+	if byCategory["Fixed Expenses"] != 120000 || byCategory["Variable Expenses"] != 50000 {
+		t.Fatalf("unexpected copied budget limits: %#v", byCategory)
+	}
+
+	// Copying again when all categories are already budgeted is a safe no-op returning 0.
+	copiedAgain, err := repo.CopyBudgetsFromPreviousMonth("2027-01")
+	if err != nil || copiedAgain != 0 {
+		t.Fatalf("expected 0 copied on repeat copy, got %d, %v", copiedAgain, err)
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

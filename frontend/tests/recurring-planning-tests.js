@@ -21,6 +21,9 @@ try {
   const reactions = [];
   const creates = [];
   const generationDates = [];
+  const copyBudgetCalls = [];
+  let copyBudgetMode = 'copied';
+  let currentBudgets = [];
   let confirmed = false;
   let rejectReactivation = false;
   let dashboardRefreshes = 0;
@@ -28,9 +31,19 @@ try {
   const planning = scope.run(() => setupComponent('../src/components/Planning.vue', {
     nextTick,
     centsToDecimalString,
-    GetCategories: async () => [{ name: 'Fixed Expenses', type: -1 }],
+    GetCategories: async () => [{ name: 'Fixed Expenses', type: -1 }, { name: 'Variable Expenses', type: -1 }],
     GetSettings: async () => [],
-    GetBudgetSummaries: async () => [],
+    GetBudgetSummaries: async () => structuredClone(currentBudgets),
+    CopyBudgetsFromPreviousMonth: async month => {
+      copyBudgetCalls.push(month);
+      if (copyBudgetMode === 'empty') throw new Error('no budgets found for 2026-12');
+      if (copyBudgetMode === 'already-set') return 0;
+      currentBudgets = [
+        { category: 'Fixed Expenses', limit_cents: 100000, spent_cents: 0, remaining_cents: 100000, percentage_used: 0, over_budget: false },
+        { category: 'Variable Expenses', limit_cents: 50000, spent_cents: 0, remaining_cents: 50000, percentage_used: 0, over_budget: false },
+      ];
+      return 2;
+    },
     GetRecurringSchedules: async () => structuredClone(schedules),
     GenerateRecurringTransactions: async throughDate => {
       generationDates.push(throughDate);
@@ -116,8 +129,24 @@ try {
   await planning.generateThroughDate();
   assert.match(planning.successMessage.value, /0 missing occurrences generated through 2028-06-15/);
   assert.equal(dashboardRefreshes, refreshesBeforeGeneration + 1);
+
+  // Copy budgets from the previous month across a year boundary.
+  planning.selectedBudgetMonth.value = new Date(2027, 0, 1);
+  await planning.copyPreviousMonthBudgets();
+  assert.deepEqual(copyBudgetCalls, ['2027-01']);
+  assert.match(planning.successMessage.value, /Copied 2 budgets from December 2026/);
+  assert.equal(planning.budgetInputs['Fixed Expenses'], '1000.00');
+  assert.equal(planning.budgetInputs['Variable Expenses'], '500.00');
+
+  copyBudgetMode = 'already-set';
+  await planning.copyPreviousMonthBudgets();
+  assert.match(planning.successMessage.value, /All budgets from December 2026 are already set for January 2027/);
+
+  copyBudgetMode = 'empty';
+  await planning.copyPreviousMonthBudgets();
+  assert.match(planning.errorMessage.value, /no budgets found for 2026-12/);
 } finally {
   scope.stop();
 }
 
-console.log('Recurring planning tests passed: rule lifecycle, chosen generation dates and refreshes.');
+console.log('Recurring planning tests passed: rule lifecycle, chosen generation dates, budget copy and refreshes.');

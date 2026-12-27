@@ -408,6 +408,75 @@ func (r *Repository) DeleteBudget(month string, category string) error {
 	return nil
 }
 
+// CopyBudgetsFromPreviousMonth copies active expense category budgets from the
+// immediately preceding calendar month into targetMonth without overwriting
+// limits that already exist in targetMonth.
+func (r *Repository) CopyBudgetsFromPreviousMonth(targetMonth string) (int, error) {
+	targetStart, err := time.Parse("2006-01", targetMonth)
+	if err != nil {
+		return 0, fmt.Errorf("invalid budget month: %w", err)
+	}
+	previousMonth := targetStart.AddDate(0, -1, 0).Format("2006-01")
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("error starting budget copy: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`
+		SELECT b.category, b.limit_cents
+		FROM budgets b
+		INNER JOIN categories c ON c.name = b.category AND c.active = 1 AND c.type = -1
+		WHERE b.month = ?
+		ORDER BY b.category;
+	`, previousMonth)
+	if err != nil {
+		return 0, fmt.Errorf("error reading previous month budgets: %w", err)
+	}
+	type sourceBudget struct {
+		category   string
+		limitCents int64
+	}
+	var sources []sourceBudget
+	for rows.Next() {
+		var item sourceBudget
+		if err := rows.Scan(&item.category, &item.limitCents); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("error scanning previous month budget: %w", err)
+		}
+		sources = append(sources, item)
+	}
+	if err := closeRows(rows, "previous month budgets"); err != nil {
+		return 0, err
+	}
+	if len(sources) == 0 {
+		return 0, fmt.Errorf("no budgets found for %s", previousMonth)
+	}
+
+	copiedCount := 0
+	for _, item := range sources {
+		result, err := tx.Exec(`
+			INSERT INTO budgets (uuid, month, category, limit_cents)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(month, category) DO NOTHING;
+		`, uuid.New(), targetMonth, item.category, item.limitCents)
+		if err != nil {
+			return 0, fmt.Errorf("error copying budget for %s: %w", item.category, err)
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("error verifying copied budget for %s: %w", item.category, err)
+		}
+		copiedCount += int(rowsAffected)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("error committing copied budgets: %w", err)
+	}
+	return copiedCount, nil
+}
+
 // GetBudgetSummaries calculates category spending for one calendar month.
 func (r *Repository) GetBudgetSummaries(month string) ([]models.BudgetSummary, error) {
 	start, err := time.Parse("2006-01", month)
