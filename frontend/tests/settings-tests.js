@@ -76,12 +76,26 @@ try {
   assert.equal(settings.feedback.color, 'error');
   assert.match(settings.feedback.message, /archived/);
   assert.equal(settings.isModalOpen.value, true);
+  // Failed saves must not ask the other views to refresh.
+  assert.deepEqual(emitted, ['columns-changed', 'columns-changed']);
 
   await settings.restoreItem(settings.items.value[1]);
   assert.equal(settings.items.value[1].active, true);
   assert.equal(settings.feedback.color, 'success');
+  assert.equal(emitted.at(-1), 'settings-changed');
+
+  // Renaming an item reports that existing references were updated and refreshes the other views.
+  settings.openModal(settings.items.value[0]);
+  assert.equal(settings.form.value.name, 'Groceries');
+  settings.form.value.name = ' Supermarket ';
+  await settings.saveItem();
+  assert.equal(subcategories[0].name, 'Supermarket');
+  assert.equal(settings.isModalOpen.value, false);
+  assert.equal(settings.feedback.color, 'success');
+  assert.match(settings.feedback.message, /transactions and recurring rules were updated/);
+  assert.deepEqual(emitted.slice(-2), ['settings-changed', 'settings-changed']);
 } finally {
   scope.stop();
 }
 
-console.log('Settings tests passed: archived columns and settings can be listed, restored, and report errors.');
+console.log('Settings tests passed: archived items can be restored, renames refresh other views, and errors are reported.');

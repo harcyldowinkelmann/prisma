@@ -1310,6 +1310,17 @@ func (r *Repository) SaveSetting(tableName string, item models.SettingItem) erro
 	return nil
 }
 
+// settingReferenceColumns maps each settings table to the column that stores its
+// names in the transactions and recurring_schedules tables.
+var settingReferenceColumns = map[string]string{
+	"subcategories":   "subcategory",
+	"payment_methods": "payment_method",
+	"tags":            "tags",
+}
+
+// UpdateSetting renames an active setting and, in the same database transaction,
+// propagates the new name to every transaction (active or archived) and recurring
+// schedule that references the old name.
 func (r *Repository) UpdateSetting(tableName string, item models.SettingItem) error {
 	if err := validateSettingsTable(tableName); err != nil {
 		return err
@@ -1318,21 +1329,112 @@ func (r *Repository) UpdateSetting(tableName string, item models.SettingItem) er
 	if name == "" {
 		return fmt.Errorf("name is required")
 	}
-	if err := checkSettingNameConflict(r.db, tableName, name, item.UUID); err != nil {
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting %s update: %w", tableName, err)
+	}
+	defer tx.Rollback()
+
+	var oldName string
+	err = tx.QueryRow(fmt.Sprintf("SELECT name FROM %s WHERE uuid = ? AND active = 1;", tableName), item.UUID).Scan(&oldName)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no active item found in %s with UUID: %s", tableName, item.UUID)
+	}
+	if err != nil {
+		return fmt.Errorf("error finding %s item: %w", tableName, err)
+	}
+	if err := checkSettingNameConflict(tx, tableName, name, item.UUID); err != nil {
 		return err
 	}
+	if oldName == name {
+		return nil
+	}
 
-	query := fmt.Sprintf("UPDATE %s SET name = ? WHERE uuid = ? AND active = 1;", tableName)
-	res, err := r.db.Exec(query, name, item.UUID)
-	if err != nil {
+	if _, err := tx.Exec(fmt.Sprintf("UPDATE %s SET name = ? WHERE uuid = ?;", tableName), name, item.UUID); err != nil {
 		return fmt.Errorf("error updating %s: %w", tableName, err)
 	}
 
-	rowsAffected, err := res.RowsAffected()
-	if err != nil || rowsAffected == 0 {
-		return fmt.Errorf("no active item found in %s with UUID: %s", tableName, item.UUID)
+	column := settingReferenceColumns[tableName]
+	for _, referenceTable := range []string{"transactions", "recurring_schedules"} {
+		if column == "tags" {
+			if err := renameTagReferences(tx, referenceTable, oldName, name); err != nil {
+				return err
+			}
+			continue
+		}
+		query := fmt.Sprintf("UPDATE %s SET %s = ? WHERE TRIM(%s) = ?;", referenceTable, column, column)
+		if _, err := tx.Exec(query, name, oldName); err != nil {
+			return fmt.Errorf("error renaming %s references in %s: %w", column, referenceTable, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error committing %s update: %w", tableName, err)
 	}
 	return nil
+}
+
+// renameTagReferences replaces an exact tag inside the comma-separated tag lists of a table.
+func renameTagReferences(tx *sql.Tx, table string, oldName string, newName string) error {
+	// instr is a case-sensitive substring prefilter; replaceTag performs the exact token match.
+	rows, err := tx.Query(fmt.Sprintf("SELECT uuid, tags FROM %s WHERE instr(tags, ?) > 0;", table), oldName)
+	if err != nil {
+		return fmt.Errorf("error finding tag references in %s: %w", table, err)
+	}
+	type tagUpdate struct {
+		id   string
+		tags string
+	}
+	var updates []tagUpdate
+	for rows.Next() {
+		var id, tags string
+		if err := rows.Scan(&id, &tags); err != nil {
+			rows.Close()
+			return fmt.Errorf("error reading tag references in %s: %w", table, err)
+		}
+		if renamed, changed := replaceTag(tags, oldName, newName); changed {
+			updates = append(updates, tagUpdate{id: id, tags: renamed})
+		}
+	}
+	if err := closeRows(rows, table+" tag references"); err != nil {
+		return err
+	}
+
+	// Updates run after the rows are closed so the query and writes do not overlap on the connection.
+	for _, update := range updates {
+		if _, err := tx.Exec(fmt.Sprintf("UPDATE %s SET tags = ? WHERE uuid = ?;", table), update.tags, update.id); err != nil {
+			return fmt.Errorf("error renaming tag references in %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// replaceTag swaps an exact tag in a comma-separated list and removes duplicates created by the rename.
+func replaceTag(tags string, oldName string, newName string) (string, bool) {
+	parts := strings.Split(tags, ",")
+	result := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	changed := false
+	for _, part := range parts {
+		tag := strings.TrimSpace(part)
+		if tag == "" {
+			continue
+		}
+		if tag == oldName {
+			tag = newName
+			changed = true
+		}
+		if seen[tag] {
+			continue
+		}
+		seen[tag] = true
+		result = append(result, tag)
+	}
+	if !changed {
+		return tags, false
+	}
+	return strings.Join(result, ", "), true
 }
 
 func (r *Repository) SoftDeleteSetting(tableName string, uuid string) error {

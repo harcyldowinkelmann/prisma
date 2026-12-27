@@ -102,6 +102,7 @@
               :category-refresh-key="categoryRefreshKey"
               @currency-changed="onCurrencyChanged"
               @columns-changed="onColumnsChanged"
+              @settings-changed="onColumnsChanged"
               @data-restored="onDataRestored"
             />
           </v-window-item>

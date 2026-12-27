@@ -1457,6 +1457,133 @@ func TestCategoryArchiveRestoreAndDuplicateErrors(t *testing.T) {
 	}
 }
 
+func TestUpdateSettingPropagatesRenameToTransactionsAndRecurringRules(t *testing.T) {
+	repo := newTestRepository(t)
+
+	saveSetting := func(table string, name string) string {
+		t.Helper()
+		id := uuid.New().String()
+		if err := repo.SaveSetting(table, models.SettingItem{UUID: id, Name: name, Active: true}); err != nil {
+			t.Fatalf("save %s %q: %v", table, name, err)
+		}
+		return id
+	}
+	foodID := saveSetting("subcategories", "Food")
+	cardID := saveSetting("payment_methods", "Card")
+	saveSetting("payment_methods", "Cash")
+	tripID := saveSetting("tags", "trip")
+
+	activeID := uuid.New()
+	archivedID := uuid.New()
+	unrelatedID := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: activeID, Description: "Market", AmountCents: 1000, Date: "2027-03-01",
+		Category: "Variable Expenses", Subcategory: "Food", PaymentMethod: "Card",
+		Tags: "trip, fun, travel", IsPaid: true, Reconciled: true, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: archivedID, Description: "Old dinner", AmountCents: 2000, Date: "2027-02-01",
+		Category: "Variable Expenses", Subcategory: "Food", PaymentMethod: "Card",
+		Tags: "trippy, getaway", Active: false,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: unrelatedID, Description: "Mall lunch", AmountCents: 3000, Date: "2027-03-02",
+		Category: "Variable Expenses", Subcategory: "Food Court", PaymentMethod: "Cash",
+		Tags: "", Active: true,
+	})
+	scheduleID := uuid.New().String()
+	if err := repo.SaveRecurringSchedule(models.RecurringSchedule{
+		UUID: scheduleID, Description: "Weekly groceries", AmountCents: 1500,
+		StartDate: "2027-03-01", Frequency: "weekly", Category: "Variable Expenses",
+		Subcategory: "Food", PaymentMethod: "Card", Tags: "trip",
+	}); err != nil {
+		t.Fatalf("save recurring schedule: %v", err)
+	}
+
+	if err := repo.UpdateSetting("subcategories", models.SettingItem{UUID: foodID, Name: " Groceries "}); err != nil {
+		t.Fatalf("rename subcategory: %v", err)
+	}
+	if err := repo.UpdateSetting("payment_methods", models.SettingItem{UUID: cardID, Name: "Credit Card"}); err != nil {
+		t.Fatalf("rename payment method: %v", err)
+	}
+	if err := repo.UpdateSetting("tags", models.SettingItem{UUID: tripID, Name: "travel"}); err != nil {
+		t.Fatalf("rename tag: %v", err)
+	}
+
+	// A rename that conflicts with an existing name must leave every reference untouched.
+	if err := repo.UpdateSetting("payment_methods", models.SettingItem{UUID: cardID, Name: "Cash"}); err == nil {
+		t.Fatal("expected a duplicate payment method rename to fail")
+	}
+
+	transactions, err := repo.GetTransactions(models.TransactionFilters{IncludeArchived: true})
+	if err != nil {
+		t.Fatalf("get transactions: %v", err)
+	}
+	byID := make(map[uuid.UUID]models.Transaction, len(transactions))
+	for _, transaction := range transactions {
+		byID[transaction.UUID] = transaction
+	}
+
+	active := byID[activeID]
+	if active.Subcategory != "Groceries" || active.PaymentMethod != "Credit Card" || active.Tags != "travel, fun" {
+		t.Fatalf("expected the active transaction references to be renamed and tags deduplicated, got %#v", active)
+	}
+	if !active.Reconciled || !active.IsPaid {
+		t.Fatalf("expected the rename to preserve payment and reconciliation state, got %#v", active)
+	}
+	archived := byID[archivedID]
+	if archived.Subcategory != "Groceries" || archived.PaymentMethod != "Credit Card" || archived.Tags != "trippy, getaway" {
+		t.Fatalf("expected archived references renamed without touching partial tag matches, got %#v", archived)
+	}
+	unrelated := byID[unrelatedID]
+	if unrelated.Subcategory != "Food Court" || unrelated.PaymentMethod != "Cash" {
+		t.Fatalf("expected unrelated values to remain unchanged, got %#v", unrelated)
+	}
+
+	schedules, err := repo.ListRecurringSchedules()
+	if err != nil || len(schedules) != 1 {
+		t.Fatalf("list recurring schedules: %#v, %v", schedules, err)
+	}
+	if schedules[0].Subcategory != "Groceries" || schedules[0].PaymentMethod != "Credit Card" || schedules[0].Tags != "travel" {
+		t.Fatalf("expected recurring rule references to be renamed, got %#v", schedules[0])
+	}
+
+	// Renaming to the same name is a no-op and still succeeds.
+	if err := repo.UpdateSetting("tags", models.SettingItem{UUID: tripID, Name: "travel"}); err != nil {
+		t.Fatalf("rename tag to the same name: %v", err)
+	}
+	// Archived items cannot be renamed.
+	if err := repo.SoftDeleteSetting("subcategories", foodID); err != nil {
+		t.Fatalf("archive subcategory: %v", err)
+	}
+	if err := repo.UpdateSetting("subcategories", models.SettingItem{UUID: foodID, Name: "Supermarket"}); err == nil {
+		t.Fatal("expected renaming an archived subcategory to fail")
+	}
+}
+
+func TestReplaceTag(t *testing.T) {
+	testCases := []struct {
+		name    string
+		tags    string
+		want    string
+		changed bool
+	}{
+		{name: "replaces exact tag", tags: "trip, fun", want: "travel, fun", changed: true},
+		{name: "ignores partial matches", tags: "trippy,roadtrip", want: "trippy,roadtrip", changed: false},
+		{name: "removes duplicates created by the rename", tags: "travel,trip", want: "travel", changed: true},
+		{name: "trims spaces and drops empty entries", tags: " trip ,, fun ", want: "travel, fun", changed: true},
+		{name: "is case sensitive", tags: "Trip", want: "Trip", changed: false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, changed := replaceTag(testCase.tags, "trip", "travel")
+			if got != testCase.want || changed != testCase.changed {
+				t.Fatalf("expected (%q, %v), got (%q, %v)", testCase.want, testCase.changed, got, changed)
+			}
+		})
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

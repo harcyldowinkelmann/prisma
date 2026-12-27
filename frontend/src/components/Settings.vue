@@ -259,6 +259,13 @@
             autofocus
             @keyup.enter="saveItem"
           ></v-text-field>
+          <v-alert
+            v-if="editingItem"
+            type="info"
+            variant="tonal"
+            density="compact"
+            text="Renaming also updates existing transactions and recurring rules that use this name."
+          ></v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
@@ -347,7 +354,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['currency-changed', 'columns-changed', 'data-restored']);
+const emit = defineEmits(['currency-changed', 'columns-changed', 'settings-changed', 'data-restored']);
 
 const tabs = [
   { title: 'Columns', value: 'categories' },
@@ -593,13 +600,14 @@ async function saveItem() {
   try {
     if (editingItem.value) {
       await UpdateSetting(activeTab.value, editingItem.value.uuid, name);
-      showFeedback('Item updated.', 'success');
+      showFeedback('Item renamed. Existing transactions and recurring rules were updated.', 'success');
     } else {
       await AddSetting(activeTab.value, name);
       showFeedback('Item added.', 'success');
     }
     isModalOpen.value = false;
     await loadData();
+    emit('settings-changed');
   } catch (err) {
     console.error("Error saving item:", err);
     showFeedback(`Could not save the item. ${String(err)}`, 'error');
@@ -626,6 +634,7 @@ async function inactivateItem(item) {
   try {
     await InactivateSetting(activeTab.value, item.uuid);
     await loadData();
+    emit('settings-changed');
     showFeedback('Item archived.', 'success');
   } catch (err) {
     console.error("Error archiving item:", err);
@@ -653,6 +662,7 @@ async function restoreItem(item) {
   try {
     await RestoreSetting(activeTab.value, item.uuid);
     await loadData();
+    emit('settings-changed');
     showFeedback('Item restored.', 'success');
   } catch (err) {
     console.error('Error restoring item:', err);
