@@ -133,7 +133,7 @@ func (r *Repository) initTables() error {
 		`CREATE TABLE IF NOT EXISTS subcategories (uuid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);`,
 		`CREATE TABLE IF NOT EXISTS payment_methods (uuid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);`,
 		`CREATE TABLE IF NOT EXISTS tags (uuid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);`,
-		`CREATE TABLE IF NOT EXISTS categories (uuid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, type INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);`,
+		`CREATE TABLE IF NOT EXISTS categories (uuid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, type INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0);`,
 		`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
 		`CREATE TABLE IF NOT EXISTS recurring_schedules (
 			uuid TEXT PRIMARY KEY, description TEXT NOT NULL, amount_cents INTEGER NOT NULL,
@@ -160,6 +160,21 @@ func (r *Repository) initTables() error {
 	if !hasGenerationStart {
 		if _, err := r.db.Exec(`ALTER TABLE recurring_schedules ADD COLUMN generate_from TEXT NOT NULL DEFAULT '';`); err != nil {
 			return fmt.Errorf("error adding recurring generation start date: %w", err)
+		}
+	}
+	var hasCategorySortOrder bool
+	if err := r.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('categories') WHERE name = 'sort_order');`).Scan(&hasCategorySortOrder); err != nil {
+		return fmt.Errorf("error inspecting categories schema: %w", err)
+	}
+	if !hasCategorySortOrder {
+		if _, err := r.db.Exec(`ALTER TABLE categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return fmt.Errorf("error adding categories.sort_order: %w", err)
+		}
+		if _, err := r.db.Exec(`
+			UPDATE categories
+			SET sort_order = (SELECT COUNT(*) FROM categories c2 WHERE c2.rowid <= categories.rowid) - 1;
+		`); err != nil {
+			return fmt.Errorf("error initializing categories.sort_order: %w", err)
 		}
 	}
 
@@ -190,7 +205,7 @@ func (r *Repository) initTables() error {
 		return fmt.Errorf("error counting categories: %w", err)
 	}
 	if count == 0 {
-		seedQuery := "INSERT INTO categories (uuid, name, type, active) VALUES (?, 'Incomes', 1, 1), (?, 'Fixed Expenses', -1, 1), (?, 'Variable Expenses', -1, 1)"
+		seedQuery := "INSERT INTO categories (uuid, name, type, active, sort_order) VALUES (?, 'Incomes', 1, 1, 0), (?, 'Fixed Expenses', -1, 1, 1), (?, 'Variable Expenses', -1, 1, 2)"
 		if _, err := r.db.Exec(seedQuery, uuid.New().String(), uuid.New().String(), uuid.New().String()); err != nil {
 			return fmt.Errorf("error seeding default categories: %w", err)
 		}
@@ -242,8 +257,8 @@ func (r *Repository) GetFinancialMetrics(startDate string, endDate string) (mode
 		      AND t.active = 1
 		      AND t.date BETWEEN ? AND ?
 		WHERE c.active = 1
-		GROUP BY c.uuid, c.name, c.type, c.rowid
-		ORDER BY c.rowid ASC;
+		GROUP BY c.uuid, c.name, c.type, c.sort_order, c.rowid
+		ORDER BY c.sort_order ASC, c.rowid ASC;
 	`, startDate, endDate)
 	if err != nil {
 		return metrics, fmt.Errorf("error calculating financial metrics: %w", err)
@@ -1876,9 +1891,13 @@ func (r *Repository) AddCategory(name string, t int) error {
 	if err := checkCategoryNameConflict(r.db, name, ""); err != nil {
 		return err
 	}
+	var nextSortOrder int
+	if err := r.db.QueryRow("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories;").Scan(&nextSortOrder); err != nil {
+		return fmt.Errorf("error determining column order: %w", err)
+	}
 	id := uuid.New().String()
-	query := "INSERT INTO categories (uuid, name, type, active) VALUES (?, ?, ?, 1)"
-	_, err := r.db.Exec(query, id, name, t)
+	query := "INSERT INTO categories (uuid, name, type, active, sort_order) VALUES (?, ?, ?, 1, ?)"
+	_, err := r.db.Exec(query, id, name, t, nextSortOrder)
 	return err
 }
 
@@ -1893,7 +1912,7 @@ func (r *Repository) ListCategories() ([]models.Category, error) {
 }
 
 func (r *Repository) listCategories(includeArchived bool) ([]models.Category, error) {
-	query := "SELECT uuid, name, type, active FROM categories WHERE active = 1 OR ? ORDER BY active DESC, ROWID ASC"
+	query := "SELECT uuid, name, type, active, sort_order FROM categories WHERE active = 1 OR ? ORDER BY active DESC, sort_order ASC, ROWID ASC"
 	rows, err := r.db.Query(query, includeArchived)
 	if err != nil {
 		return nil, err
@@ -1903,7 +1922,7 @@ func (r *Repository) listCategories(includeArchived bool) ([]models.Category, er
 	categories := []models.Category{}
 	for rows.Next() {
 		var c models.Category
-		if err := rows.Scan(&c.UUID, &c.Name, &c.Type, &c.Active); err != nil {
+		if err := rows.Scan(&c.UUID, &c.Name, &c.Type, &c.Active, &c.SortOrder); err != nil {
 			return nil, err
 		}
 		categories = append(categories, c)
@@ -1912,6 +1931,56 @@ func (r *Repository) listCategories(includeArchived bool) ([]models.Category, er
 		return nil, err
 	}
 	return categories, nil
+}
+
+// ReorderCategories persists a custom display order for all active columns atomically.
+func (r *Repository) ReorderCategories(orderedUUIDs []string) error {
+	if len(orderedUUIDs) == 0 {
+		return fmt.Errorf("column order must not be empty")
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting category reorder: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query("SELECT uuid FROM categories WHERE active = 1;")
+	if err != nil {
+		return fmt.Errorf("error reading active categories: %w", err)
+	}
+	activeSet := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("error scanning active category: %w", err)
+		}
+		activeSet[id] = true
+	}
+	if err := closeRows(rows, "active categories"); err != nil {
+		return err
+	}
+
+	if len(orderedUUIDs) != len(activeSet) {
+		return fmt.Errorf("column order must include every active column exactly once")
+	}
+	seen := make(map[string]bool, len(orderedUUIDs))
+	for _, id := range orderedUUIDs {
+		if !activeSet[id] || seen[id] {
+			return fmt.Errorf("column order contains an unknown, inactive, or duplicate column")
+		}
+		seen[id] = true
+	}
+
+	for index, id := range orderedUUIDs {
+		if _, err := tx.Exec("UPDATE categories SET sort_order = ? WHERE uuid = ? AND active = 1;", index, id); err != nil {
+			return fmt.Errorf("error updating column order: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error committing column order: %w", err)
+	}
+	return nil
 }
 
 // UpdateCategory updates category

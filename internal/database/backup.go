@@ -63,13 +63,13 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 		return backup, err
 	}
 
-	categoryRows, err := tx.Query("SELECT uuid, name, type, active FROM categories ORDER BY rowid;")
+	categoryRows, err := tx.Query("SELECT uuid, name, type, active, sort_order FROM categories ORDER BY sort_order ASC, rowid ASC;")
 	if err != nil {
 		return backup, fmt.Errorf("error reading categories for backup: %w", err)
 	}
 	for categoryRows.Next() {
 		var category models.Category
-		if err := categoryRows.Scan(&category.UUID, &category.Name, &category.Type, &category.Active); err != nil {
+		if err := categoryRows.Scan(&category.UUID, &category.Name, &category.Type, &category.Active, &category.SortOrder); err != nil {
 			categoryRows.Close()
 			return backup, fmt.Errorf("error scanning category backup: %w", err)
 		}
@@ -168,8 +168,8 @@ func (r *Repository) RestoreBackup(backup models.BackupData) error {
 
 	for _, category := range backup.Categories {
 		if _, err := tx.Exec(
-			"INSERT INTO categories (uuid, name, type, active) VALUES (?, ?, ?, ?);",
-			category.UUID, category.Name, category.Type, category.Active,
+			"INSERT INTO categories (uuid, name, type, active, sort_order) VALUES (?, ?, ?, ?, ?);",
+			category.UUID, category.Name, category.Type, category.Active, category.SortOrder,
 		); err != nil {
 			return fmt.Errorf("error restoring category %q: %w", category.Name, err)
 		}

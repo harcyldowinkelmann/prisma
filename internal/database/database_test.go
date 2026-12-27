@@ -2020,6 +2020,94 @@ func TestBulkTransactionActionsUpdateAtomically(t *testing.T) {
 	}
 }
 
+func TestReorderCategoriesPersistsOrderAcrossQueriesAndBackupRestore(t *testing.T) {
+	repo := newTestRepository(t)
+
+	initial, err := repo.GetCategories()
+	if err != nil || len(initial) != 3 {
+		t.Fatalf("expected 3 default categories, got %#v, %v", initial, err)
+	}
+	byName := make(map[string]string, len(initial))
+	for _, cat := range initial {
+		byName[cat.Name] = cat.UUID
+	}
+
+	// Reorder to Variable Expenses, Incomes, Fixed Expenses.
+	newOrder := []string{byName["Variable Expenses"], byName["Incomes"], byName["Fixed Expenses"]}
+	if err := repo.ReorderCategories(newOrder); err != nil {
+		t.Fatalf("reorder categories: %v", err)
+	}
+
+	reordered, err := repo.GetCategories()
+	if err != nil || len(reordered) != 3 ||
+		reordered[0].Name != "Variable Expenses" ||
+		reordered[1].Name != "Incomes" ||
+		reordered[2].Name != "Fixed Expenses" {
+		t.Fatalf("unexpected order from GetCategories: %#v, %v", reordered, err)
+	}
+
+	metrics, err := repo.GetFinancialMetrics("2027-01-01", "2027-01-31")
+	if err != nil || len(metrics.Categories) != 3 ||
+		metrics.Categories[0].Name != "Variable Expenses" ||
+		metrics.Categories[1].Name != "Incomes" ||
+		metrics.Categories[2].Name != "Fixed Expenses" {
+		t.Fatalf("unexpected order from GetFinancialMetrics: %#v, %v", metrics.Categories, err)
+	}
+
+	// Newly added category appends at the end.
+	if err := repo.AddCategory("Travel", -1); err != nil {
+		t.Fatalf("add Travel category: %v", err)
+	}
+	withTravel, err := repo.GetCategories()
+	if err != nil || len(withTravel) != 4 || withTravel[3].Name != "Travel" {
+		t.Fatalf("expected Travel at the end, got %#v, %v", withTravel, err)
+	}
+
+	// Reject incomplete, duplicate, or archived UUID lists.
+	if err := repo.SoftDeleteCategory(byName["Fixed Expenses"]); err != nil {
+		t.Fatalf("archive Fixed Expenses: %v", err)
+	}
+	if err := repo.ReorderCategories([]string{byName["Variable Expenses"]}); err == nil {
+		t.Fatal("expected incomplete active list to fail")
+	}
+	if err := repo.ReorderCategories([]string{byName["Variable Expenses"], byName["Incomes"], byName["Fixed Expenses"]}); err == nil {
+		t.Fatal("expected archived category in order list to fail")
+	}
+
+	// Backup and restore preserves custom sort order.
+	backup, err := repo.BuildBackup(time.Now())
+	if err != nil {
+		t.Fatalf("build backup: %v", err)
+	}
+	restoredRepo := newTestRepository(t)
+	if err := restoredRepo.RestoreBackup(backup); err != nil {
+		t.Fatalf("restore backup: %v", err)
+	}
+	restoredActive, err := restoredRepo.GetCategories()
+	if err != nil || len(restoredActive) != 3 ||
+		restoredActive[0].Name != "Variable Expenses" ||
+		restoredActive[1].Name != "Incomes" ||
+		restoredActive[2].Name != "Travel" {
+		t.Fatalf("expected custom column order preserved after backup restore, got %#v, %v", restoredActive, err)
+	}
+
+	// Legacy backups without sort_order preserve slice order on restore.
+	for i := range backup.Categories {
+		backup.Categories[i].SortOrder = 0
+	}
+	legacyRepo := newTestRepository(t)
+	if err := legacyRepo.RestoreBackup(backup); err != nil {
+		t.Fatalf("restore legacy backup: %v", err)
+	}
+	legacyActive, err := legacyRepo.GetCategories()
+	if err != nil || len(legacyActive) != 3 ||
+		legacyActive[0].Name != "Variable Expenses" ||
+		legacyActive[1].Name != "Incomes" ||
+		legacyActive[2].Name != "Travel" {
+		t.Fatalf("expected legacy backup category slice order preserved, got %#v, %v", legacyActive, err)
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

@@ -311,8 +311,46 @@ try {
   assert.equal(txRows[1].is_paid, false);
   assert.equal(txRows[1].reconciled, false);
   assert.deepEqual(txEvents, ['data-changed', 'data-changed']);
+
+  // Dashboard column reordering via move buttons and drag-and-drop.
+  let storedColumns = [
+    { uuid: 'col-a', name: 'Incomes', type: 1 },
+    { uuid: 'col-b', name: 'Fixed Expenses', type: -1 },
+    { uuid: 'col-c', name: 'Variable Expenses', type: -1 },
+  ];
+  let failReorder = false;
+  const reorderCalls = [];
+  const reorderApp = scope.run(() => setupComponent('../src/App.vue', {
+    GetCategories: async () => storedColumns.map(c => ({ ...c })),
+    GetTransactions: async () => [],
+    GetFinancialMetrics: async () => ({}),
+    ReorderCategories: async ids => {
+      reorderCalls.push(ids);
+      if (failReorder) throw new Error('disk full');
+      storedColumns = ids.map(id => storedColumns.find(c => c.uuid === id));
+    },
+    console: { error() {} },
+  }));
+  await reorderApp.loadAllData();
+  await reorderApp.moveColumn(0, -1); // out of bounds no-op
+  assert.equal(reorderCalls.length, 0);
+
+  await reorderApp.moveColumn(2, -1);
+  assert.deepEqual(reorderCalls[0], ['col-a', 'col-c', 'col-b']);
+  assert.deepEqual(reorderApp.categories.value.map(c => c.uuid), ['col-a', 'col-c', 'col-b']);
+
+  reorderApp.onColumnDragStart('col-b');
+  await reorderApp.onColumnDrop('col-a');
+  assert.deepEqual(reorderCalls[1], ['col-b', 'col-a', 'col-c']);
+  assert.deepEqual(reorderApp.categories.value.map(c => c.uuid), ['col-b', 'col-a', 'col-c']);
+
+  // Failed reorder rolls back optimistic state and sets dashboardError.
+  failReorder = true;
+  await reorderApp.moveColumn(0, 1);
+  assert.deepEqual(reorderApp.categories.value.map(c => c.uuid), ['col-b', 'col-a', 'col-c']);
+  assert.match(reorderApp.dashboardError.value, /Could not save the new column order/);
 } finally {
   scope.stop();
 }
 
-console.log('Dashboard tests passed: monthly filters, stale responses, column actions, quick paid toggle and recurring generation refreshes.');
+console.log('Dashboard tests passed: monthly filters, stale responses, column actions, reordering, quick paid toggle and recurring generation refreshes.');

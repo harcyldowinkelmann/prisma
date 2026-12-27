@@ -142,6 +142,10 @@ export function ReactivateRecurringSchedule(arg1) {
   return window['go']['main']['App']['ReactivateRecurringSchedule'](arg1);
 }
 
+export function ReorderCategories(arg1) {
+  return window['go']['main']['App']['ReorderCategories'](arg1);
+}
+
 export function RestoreBackup() {
   return window['go']['main']['App']['RestoreBackup']();
 }

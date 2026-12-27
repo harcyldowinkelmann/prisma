@@ -95,6 +95,7 @@ export namespace models {
 	    name: string;
 	    type: number;
 	    active: boolean;
+	    sort_order?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Category(source);
@@ -106,6 +107,7 @@ export namespace models {
 	        this.name = source["name"];
 	        this.type = source["type"];
 	        this.active = source["active"];
+	        this.sort_order = source["sort_order"];
 	    }
 	}
 	export class CategoryMetric {

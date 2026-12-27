@@ -1,8 +1,36 @@
 <template>
   <v-card height="100%" class="d-flex flex-column">
     <v-card-title class="d-flex align-center pa-2">
-      <span class="text-subtitle-1 font-weight-bold ml-2">{{ title }}</span>
+      <v-icon
+        v-if="canMoveLeft || canMoveRight"
+        icon="mdi-drag-vertical"
+        size="small"
+        color="grey"
+        class="mr-1 column-drag-handle"
+        title="Drag to reorder column"
+      ></v-icon>
+      <span class="text-subtitle-1 font-weight-bold ml-1 text-truncate">{{ title }}</span>
       <v-spacer></v-spacer>
+      <v-btn
+        v-if="canMoveLeft || canMoveRight"
+        icon="mdi-chevron-left"
+        variant="text"
+        size="x-small"
+        :disabled="!canMoveLeft"
+        :aria-label="`Move ${title} column left`"
+        title="Move column left"
+        @click="emit('request-move-left')"
+      ></v-btn>
+      <v-btn
+        v-if="canMoveLeft || canMoveRight"
+        icon="mdi-chevron-right"
+        variant="text"
+        size="x-small"
+        :disabled="!canMoveRight"
+        :aria-label="`Move ${title} column right`"
+        title="Move column right"
+        @click="emit('request-move-right')"
+      ></v-btn>
       <v-menu location="bottom end">
         <template #activator="{ props: menuProps }">
           <v-btn
@@ -135,9 +163,17 @@ const props = defineProps({
     type: String,
     default: 'USD',
   },
+  canMoveLeft: {
+    type: Boolean,
+    default: false,
+  },
+  canMoveRight: {
+    type: Boolean,
+    default: false,
+  },
 });
 
-const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-toggle-paid', 'request-edit-column', 'request-archive-column']);
+const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-toggle-paid', 'request-edit-column', 'request-archive-column', 'request-move-left', 'request-move-right']);
 
 const safeItems = computed(() => {
   if (!props.items || !Array.isArray(props.items)) return [];
@@ -188,6 +224,10 @@ function formatDate(isoDate) {
 </script>
 
 <style scoped>
+.column-drag-handle {
+  cursor: grab;
+}
+
 :deep(.v-expansion-panel-title__icon) {
   align-self: flex-start;
   margin-top: 2px;

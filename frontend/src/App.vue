@@ -44,21 +44,32 @@
                 @wheel="handleScroll"
               >
                 <div
-                  v-for="cat in categories"
+                  v-for="(cat, index) in categories"
                   :key="cat.uuid"
+                  draggable="true"
+                  class="dashboard-column-wrapper"
+                  :class="{ 'column-drop-target': dragOverColumnId === cat.uuid && draggedColumnId !== cat.uuid }"
                   style="min-width: 400px; max-width: 400px;"
                   @wheel.stop
+                  @dragstart="onColumnDragStart(cat.uuid)"
+                  @dragover.prevent="onColumnDragOver(cat.uuid)"
+                  @drop.prevent="onColumnDrop(cat.uuid)"
+                  @dragend="onColumnDragEnd"
                 >
                   <Body
                     :title="cat.name"
                     :items="transactionsByCategory[cat.name] || []"
                     :currency-code="currencyCode"
+                    :can-move-left="index > 0"
+                    :can-move-right="index < categories.length - 1"
                     @request-add="openModal"
                     @request-edit="openEditModal"
                     @request-inactivate="inactivateTransaction"
                     @request-toggle-paid="toggleTransactionPaid"
                     @request-edit-column="$refs.categoryModalRef.open(cat)"
                     @request-archive-column="archiveColumn(cat)"
+                    @request-move-left="moveColumn(index, -1)"
+                    @request-move-right="moveColumn(index, 1)"
                   />
                 </div>
               </div>
@@ -133,7 +144,7 @@ import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
 import { ref, onMounted, onUnmounted, watch } from 'vue';
-import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, SoftDeleteCategory } from '../wailsjs/go/main/App';
+import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, SoftDeleteCategory, ReorderCategories } from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
 import { getMonthRange, startOfMonth } from './utils/month';
 
@@ -156,6 +167,8 @@ let unsubscribeFromRecurringGeneration;
 const categories = ref([]);
 const transactionsByCategory = ref({});
 const scrollContainer = ref(null);
+const draggedColumnId = ref(null);
+const dragOverColumnId = ref(null);
 
 // Horizontal scroll hijacking
 function handleScroll(e) {
@@ -220,6 +233,58 @@ async function archiveColumn(category) {
 async function onColumnsChanged() {
   categoryRefreshKey.value += 1;
   await loadAllData();
+}
+
+async function reorderColumns(nextCategories) {
+  const previous = [...categories.value];
+  categories.value = nextCategories;
+  dashboardError.value = '';
+  try {
+    await ReorderCategories(nextCategories.map(cat => cat.uuid));
+    categoryRefreshKey.value += 1;
+    await loadDashboard();
+  } catch (err) {
+    categories.value = previous;
+    console.error('Failed to reorder columns:', err);
+    dashboardError.value = 'Could not save the new column order.';
+  }
+}
+
+async function moveColumn(index, offset) {
+  const targetIndex = index + offset;
+  if (targetIndex < 0 || targetIndex >= categories.value.length) return;
+  const reordered = [...categories.value];
+  const [moved] = reordered.splice(index, 1);
+  reordered.splice(targetIndex, 0, moved);
+  await reorderColumns(reordered);
+}
+
+function onColumnDragStart(uuid) {
+  draggedColumnId.value = uuid;
+}
+
+function onColumnDragOver(uuid) {
+  if (draggedColumnId.value && draggedColumnId.value !== uuid) {
+    dragOverColumnId.value = uuid;
+  }
+}
+
+function onColumnDragEnd() {
+  draggedColumnId.value = null;
+  dragOverColumnId.value = null;
+}
+
+async function onColumnDrop(targetUuid) {
+  const sourceUuid = draggedColumnId.value;
+  onColumnDragEnd();
+  if (!sourceUuid || sourceUuid === targetUuid) return;
+  const sourceIndex = categories.value.findIndex(cat => cat.uuid === sourceUuid);
+  const targetIndex = categories.value.findIndex(cat => cat.uuid === targetUuid);
+  if (sourceIndex === -1 || targetIndex === -1) return;
+  const reordered = [...categories.value];
+  const [moved] = reordered.splice(sourceIndex, 1);
+  reordered.splice(targetIndex, 0, moved);
+  await reorderColumns(reordered);
 }
 
 async function loadAllData() {
@@ -352,6 +417,16 @@ function onTransactionSaved() {
   .full-page-view > .v-row {
     width: 100%;
     min-height: 100%;
+  }
+
+  .dashboard-column-wrapper {
+    border-radius: 6px;
+    transition: outline-color 120ms ease;
+  }
+
+  .column-drop-target {
+    outline: 2px dashed rgba(255, 255, 255, 0.85);
+    outline-offset: 2px;
   }
 
   #logo {

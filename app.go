@@ -718,3 +718,15 @@ func (a *App) RestoreCategory(categoryUUID string) error {
 	}
 	return a.db.RestoreCategory(categoryUUID)
 }
+
+func (a *App) ReorderCategories(orderedUUIDs []string) error {
+	if len(orderedUUIDs) == 0 {
+		return fmt.Errorf("column order must not be empty")
+	}
+	for _, id := range orderedUUIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("invalid category UUID: %w", err)
+		}
+	}
+	return a.db.ReorderCategories(orderedUUIDs)
+}

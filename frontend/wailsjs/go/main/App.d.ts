@@ -72,6 +72,8 @@ export function PreviewStatementCSV(arg1:string,arg2:models.StatementParseOption
 
 export function ReactivateRecurringSchedule(arg1:string):Promise<void>;
 
+export function ReorderCategories(arg1:Array<string>):Promise<void>;
+
 export function RestoreBackup():Promise<string>;
 
 export function RestoreCategory(arg1:string):Promise<void>;
