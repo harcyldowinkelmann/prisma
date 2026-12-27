@@ -229,8 +229,90 @@ try {
 
   unmountDashboard();
   assert.equal(unsubscribed, true);
+
+  // One-click payment toggle in Dashboard (Body + App) and All Transactions.
+  const bodyEvents = [];
+  const toggleColumn = setupComponent('../src/components/Body.vue', {}, { title: 'Expenses', items: columnItems }, (event, payload) => {
+    bodyEvents.push([event, payload.id]);
+  });
+  toggleColumn.onTogglePaidClick(columnItems[1]);
+  assert.deepEqual(bodyEvents, [['request-toggle-paid', 'pending']]);
+
+  let confirmCalls = 0;
+  let allowConfirm = false;
+  const paidRows = [
+    { id: 't-pending', category: 'Fixed Expenses', date: '2026-11-10', amount_cents: 5000, is_paid: false, reconciled: false, active: true },
+    { id: 't-reconciled', category: 'Fixed Expenses', date: '2026-11-12', amount_cents: 8000, is_paid: true, reconciled: true, active: true },
+  ];
+  const toggleApp = scope.run(() => setupComponent('../src/App.vue', {
+    confirm: () => { confirmCalls++; return allowConfirm; },
+    GetCategories: async () => [{ uuid: 'c1', name: 'Fixed Expenses', type: -1 }],
+    GetTransactions: async () => paidRows.map(row => ({ ...row })),
+    GetFinancialMetrics: async () => ({
+      paid_expenses_cents: paidRows.filter(row => row.is_paid).reduce((sum, row) => sum + row.amount_cents, 0),
+    }),
+    SetTransactionPaid: async (id, isPaid) => {
+      const target = paidRows.find(row => row.id === id);
+      target.is_paid = isPaid;
+      if (!isPaid) target.reconciled = false;
+    },
+  }));
+  await toggleApp.loadAllData();
+  assert.equal(toggleApp.dashboardMetrics.value.paid_expenses_cents, 8000);
+
+  // Pending -> Paid happens in one click without confirmation.
+  await toggleApp.toggleTransactionPaid(paidRows[0]);
+  assert.equal(confirmCalls, 0);
+  assert.equal(paidRows[0].is_paid, true);
+  assert.equal(toggleApp.dashboardMetrics.value.paid_expenses_cents, 13000);
+
+  // Reconciled Paid -> Pending requires confirmation.
+  await toggleApp.toggleTransactionPaid(paidRows[1]);
+  assert.equal(confirmCalls, 1);
+  assert.equal(paidRows[1].is_paid, true);
+  assert.equal(paidRows[1].reconciled, true);
+
+  allowConfirm = true;
+  await toggleApp.toggleTransactionPaid(paidRows[1]);
+  assert.equal(confirmCalls, 2);
+  assert.equal(paidRows[1].is_paid, false);
+  assert.equal(paidRows[1].reconciled, false);
+  assert.equal(toggleApp.dashboardMetrics.value.paid_expenses_cents, 5000);
+
+  const txEvents = [];
+  let txConfirmCalls = 0;
+  let txAllowConfirm = false;
+  const txRows = [
+    { id: 'tx-1', description: 'Internet', category: 'Fixed Expenses', date: '2026-11-10', amount_cents: 5000, is_paid: false, reconciled: false, active: true },
+    { id: 'tx-2', description: 'Rent', category: 'Fixed Expenses', date: '2026-11-05', amount_cents: 90000, is_paid: true, reconciled: true, active: true },
+  ];
+  const txView = scope.run(() => setupComponent('../src/components/Transactions.vue', {
+    confirm: () => { txConfirmCalls++; return txAllowConfirm; },
+    GetCategories: async () => [{ uuid: 'c1', name: 'Fixed Expenses', type: -1 }],
+    GetTransactions: async () => txRows.map(row => ({ ...row })),
+    SetTransactionPaid: async (id, isPaid) => {
+      const target = txRows.find(row => row.id === id);
+      target.is_paid = isPaid;
+      if (!isPaid) target.reconciled = false;
+    },
+  }, { currencyCode: 'USD', refreshKey: 0 }, event => txEvents.push(event)));
+  await txView.loadData();
+  await txView.togglePaid(txRows[0]);
+  assert.equal(txConfirmCalls, 0);
+  assert.equal(txRows[0].is_paid, true);
+  assert.deepEqual(txEvents, ['data-changed']);
+
+  await txView.togglePaid(txRows[1]);
+  assert.equal(txConfirmCalls, 1);
+  assert.equal(txRows[1].is_paid, true);
+  txAllowConfirm = true;
+  await txView.togglePaid(txRows[1]);
+  assert.equal(txConfirmCalls, 2);
+  assert.equal(txRows[1].is_paid, false);
+  assert.equal(txRows[1].reconciled, false);
+  assert.deepEqual(txEvents, ['data-changed', 'data-changed']);
 } finally {
   scope.stop();
 }
 
-console.log('Dashboard tests passed: monthly filters, stale responses, column actions and recurring generation refreshes.');
+console.log('Dashboard tests passed: monthly filters, stale responses, column actions, quick paid toggle and recurring generation refreshes.');

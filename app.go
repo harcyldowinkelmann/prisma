@@ -297,6 +297,14 @@ func (a *App) RestoreTransaction(uuid string) (string, error) {
 	return "Transaction restored successfully!", nil
 }
 
+// SetTransactionPaid changes whether an active transaction is paid or pending.
+func (a *App) SetTransactionPaid(transactionUUID string, isPaid bool) error {
+	if _, err := uuid.Parse(transactionUUID); err != nil {
+		return fmt.Errorf("invalid transaction UUID: %w", err)
+	}
+	return a.db.SetTransactionPaid(transactionUUID, isPaid)
+}
+
 // SetTransactionReconciled changes whether a transaction matches a bank statement.
 func (a *App) SetTransactionReconciled(transactionUUID string, reconciled bool) error {
 	if _, err := uuid.Parse(transactionUUID); err != nil {

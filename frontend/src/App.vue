@@ -56,6 +56,7 @@
                     @request-add="openModal"
                     @request-edit="openEditModal"
                     @request-inactivate="inactivateTransaction"
+                    @request-toggle-paid="toggleTransactionPaid"
                     @request-edit-column="$refs.categoryModalRef.open(cat)"
                     @request-archive-column="archiveColumn(cat)"
                   />
@@ -132,7 +133,7 @@ import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
 import { ref, onMounted, onUnmounted, watch } from 'vue';
-import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, GetCategories, GetCurrencyCode, SoftDeleteCategory } from '../wailsjs/go/main/App';
+import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, SoftDeleteCategory } from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
 import { getMonthRange, startOfMonth } from './utils/month';
 
@@ -185,6 +186,22 @@ async function inactivateTransaction(uuid) {
   } catch (err) {
     console.error("Failed to archive transaction", err);
     alert("Error archiving transaction: " + err);
+  }
+}
+
+async function toggleTransactionPaid(item) {
+  if (!item?.id) return;
+  if (item.is_paid && item.reconciled && !confirm('This transaction is reconciled. Marking it as pending will also remove its reconciliation status. Continue?')) {
+    return;
+  }
+
+  dashboardError.value = '';
+  try {
+    await SetTransactionPaid(item.id, !item.is_paid);
+    await loadAllData();
+  } catch (err) {
+    console.error('Failed to update payment status:', err);
+    dashboardError.value = 'Could not update the payment status.';
   }
 }
 

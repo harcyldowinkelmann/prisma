@@ -142,6 +142,10 @@ export function SetNotificationsEnabled(arg1) {
   return window['go']['main']['App']['SetNotificationsEnabled'](arg1);
 }
 
+export function SetTransactionPaid(arg1, arg2) {
+  return window['go']['main']['App']['SetTransactionPaid'](arg1, arg2);
+}
+
 export function SetTransactionReconciled(arg1, arg2) {
   return window['go']['main']['App']['SetTransactionReconciled'](arg1, arg2);
 }

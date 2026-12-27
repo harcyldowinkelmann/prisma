@@ -768,6 +768,33 @@ func (r *Repository) RestoreTransaction(uuid string) error {
 	return nil
 }
 
+// SetTransactionPaid updates the payment state of an active transaction.
+// Marking a transaction as pending clears its reconciliation state because
+// an unpaid transaction cannot remain reconciled with a bank statement.
+func (r *Repository) SetTransactionPaid(transactionUUID string, isPaid bool) error {
+	result, err := r.db.Exec(
+		`UPDATE transactions
+		 SET is_paid = ?,
+		     reconciled = CASE WHEN ? = 0 THEN 0 ELSE reconciled END,
+		     notified_at = ''
+		 WHERE uuid = ? AND active = 1;`,
+		isPaid,
+		isPaid,
+		transactionUUID,
+	)
+	if err != nil {
+		return fmt.Errorf("error updating payment state: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("error verifying payment state: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("no active transaction found with UUID: %s", transactionUUID)
+	}
+	return nil
+}
+
 // SetTransactionReconciled updates the statement reconciliation state.
 func (r *Repository) SetTransactionReconciled(transactionUUID string, reconciled bool) error {
 	result, err := r.db.Exec(

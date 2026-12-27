@@ -1584,6 +1584,50 @@ func TestReplaceTag(t *testing.T) {
 	}
 }
 
+func TestSetTransactionPaidUpdatesStateAndClearsReconciliationWhenPending(t *testing.T) {
+	repo := newTestRepository(t)
+
+	id := uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: id, Description: "Water bill", AmountCents: 4500,
+		Date: "2027-04-10", Category: "Fixed Expenses", IsPaid: false, Active: true,
+	})
+	if err := repo.MarkAsNotified(id.String(), "2027-04-10"); err != nil {
+		t.Fatalf("mark as notified: %v", err)
+	}
+
+	if err := repo.SetTransactionPaid(id.String(), true); err != nil {
+		t.Fatalf("mark as paid: %v", err)
+	}
+	stored, err := repo.GetTransactionByID(id.String())
+	if err != nil || !stored.IsPaid || stored.Reconciled {
+		t.Fatalf("expected paid and unreconciled transaction, got %#v, %v", stored, err)
+	}
+
+	if err := repo.SetTransactionReconciled(id.String(), true); err != nil {
+		t.Fatalf("reconcile transaction: %v", err)
+	}
+	if err := repo.SetTransactionPaid(id.String(), false); err != nil {
+		t.Fatalf("mark as pending: %v", err)
+	}
+	stored, err = repo.GetTransactionByID(id.String())
+	if err != nil || stored.IsPaid || stored.Reconciled {
+		t.Fatalf("expected pending and unreconciled transaction, got %#v, %v", stored, err)
+	}
+
+	pending, err := repo.GetPendingNotifications("2027-04-10")
+	if err != nil || len(pending) != 1 || pending[0].UUID != id {
+		t.Fatalf("expected pending transaction to be eligible for reminders, got %#v, %v", pending, err)
+	}
+
+	if err := repo.SoftDeleteTransaction(id.String()); err != nil {
+		t.Fatalf("archive transaction: %v", err)
+	}
+	if err := repo.SetTransactionPaid(id.String(), true); err == nil {
+		t.Fatal("expected toggling payment state on an archived transaction to fail")
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

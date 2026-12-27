@@ -62,14 +62,26 @@
       <v-expansion-panels v-else variant="accordion" class="custom-panels" multiple>
         <v-expansion-panel v-for="(item, index) in visibleItems" :key="item?.id || index">
           <v-expansion-panel-title>
-            <div class="w-100 pe-2">
-              <div class="d-flex justify-space-between align-center">
-                <div class="text-body-1">{{ item?.description || 'No description' }}</div>
-                <div class="text-body-2 font-weight-bold">
-                  {{ formatMoney(item?.amount_cents || 0) }}
+            <div class="d-flex align-center w-100 pe-2 ga-2">
+              <v-btn
+                :icon="item?.is_paid ? 'mdi-check-circle' : 'mdi-clock-outline'"
+                :color="item?.is_paid ? 'success' : 'warning'"
+                variant="text"
+                size="x-small"
+                density="compact"
+                :aria-label="item?.is_paid ? `Mark ${item?.description || 'transaction'} as pending` : `Mark ${item?.description || 'transaction'} as paid`"
+                :title="item?.is_paid ? 'Mark as pending' : 'Mark as paid'"
+                @click.stop="onTogglePaidClick(item)"
+              ></v-btn>
+              <div class="flex-grow-1" style="min-width: 0;">
+                <div class="d-flex justify-space-between align-center ga-2">
+                  <div class="text-body-1 text-truncate">{{ item?.description || 'No description' }}</div>
+                  <div class="text-body-2 font-weight-bold text-no-wrap">
+                    {{ formatMoney(item?.amount_cents || 0) }}
+                  </div>
                 </div>
+                <div class="text-caption text-disabled">{{ formatDate(item?.date) }}</div>
               </div>
-              <div class="text-caption text-disabled">{{ formatDate(item?.date) }}</div>
             </div>
           </v-expansion-panel-title>
           
@@ -125,7 +137,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-edit-column', 'request-archive-column']);
+const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-toggle-paid', 'request-edit-column', 'request-archive-column']);
 
 const safeItems = computed(() => {
   if (!props.items || !Array.isArray(props.items)) return [];
@@ -153,6 +165,10 @@ function onEditClick(item) {
 
 function onInactivateClick(item) {
   if (item && item.id) emit('request-inactivate', item.id)
+}
+
+function onTogglePaidClick(item) {
+  if (item && item.id) emit('request-toggle-paid', item)
 }
 
 const totalValue = computed(() => {

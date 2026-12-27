@@ -160,6 +160,15 @@
             <td class="text-right text-no-wrap">
               <template v-if="transaction.active">
                 <v-btn
+                  :icon="transaction.is_paid ? 'mdi-check-circle' : 'mdi-clock-outline'"
+                  variant="text"
+                  size="small"
+                  :color="transaction.is_paid ? 'success' : 'warning'"
+                  :aria-label="transaction.is_paid ? 'Mark as pending' : 'Mark as paid'"
+                  :title="transaction.is_paid ? 'Mark as pending' : 'Mark as paid'"
+                  @click="togglePaid(transaction)"
+                ></v-btn>
+                <v-btn
                   :icon="transaction.reconciled ? 'mdi-bank-remove' : 'mdi-bank-check'"
                   variant="text"
                   size="small"
@@ -219,7 +228,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { GetCategories, GetTransactions, SetTransactionReconciled } from '../../wailsjs/go/main/App';
+import { GetCategories, GetTransactions, SetTransactionPaid, SetTransactionReconciled } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
 import StatementImportDialog from './StatementImportDialog.vue';
 
@@ -353,6 +362,22 @@ function getTransactionDetails(transaction) {
     transaction.installments,
     transaction.tags,
   ].filter(Boolean).join(' • ');
+}
+
+async function togglePaid(transaction) {
+  if (transaction.is_paid && transaction.reconciled && !confirm('This transaction is reconciled. Marking it as pending will also remove its reconciliation status. Continue?')) {
+    return;
+  }
+  errorMessage.value = '';
+  successMessage.value = '';
+  try {
+    await SetTransactionPaid(transaction.id, !transaction.is_paid);
+    await loadData();
+    emit('data-changed');
+  } catch (error) {
+    console.error('Failed to update payment status:', error);
+    errorMessage.value = 'Could not update the payment status.';
+  }
 }
 
 async function toggleReconciliation(transaction) {

@@ -72,6 +72,8 @@ export function SetCurrencyCode(arg1:string):Promise<void>;
 
 export function SetNotificationsEnabled(arg1:boolean):Promise<void>;
 
+export function SetTransactionPaid(arg1:string,arg2:boolean):Promise<void>;
+
 export function SetTransactionReconciled(arg1:string,arg2:boolean):Promise<void>;
 
 export function SoftDeleteCategory(arg1:string):Promise<void>;
