@@ -10,6 +10,14 @@ export function AddSetting(arg1:string,arg2:string):Promise<void>;
 
 export function ArchiveRemainingInstallments(arg1:string):Promise<number>;
 
+export function BulkRestoreTransactions(arg1:Array<string>):Promise<number>;
+
+export function BulkSetTransactionsPaid(arg1:Array<string>,arg2:boolean):Promise<number>;
+
+export function BulkSetTransactionsReconciled(arg1:Array<string>,arg2:boolean):Promise<number>;
+
+export function BulkSoftDeleteTransactions(arg1:Array<string>):Promise<number>;
+
 export function CopyBudgetsFromPreviousMonth(arg1:string):Promise<number>;
 
 export function CreateBackup():Promise<string>;
@@ -47,6 +55,8 @@ export function GetSpendingReport(arg1:string,arg2:string):Promise<models.Spendi
 export function GetTransactionByID(arg1:string):Promise<models.Transaction>;
 
 export function GetTransactions(arg1:models.TransactionFilters):Promise<Array<models.Transaction>>;
+
+export function GetTransactionsPage(arg1:models.TransactionFilters):Promise<models.TransactionPage>;
 
 export function ImportStatementRows(arg1:Array<models.StatementEntry>,arg2:models.StatementImportOptions):Promise<models.StatementImportResult>;
 

@@ -327,6 +327,50 @@ func (a *App) SetTransactionReconciled(transactionUUID string, reconciled bool) 
 	return a.db.SetTransactionReconciled(transactionUUID, reconciled)
 }
 
+func validateTransactionUUIDs(uuids []string) error {
+	if len(uuids) == 0 {
+		return fmt.Errorf("select at least one transaction")
+	}
+	for _, id := range uuids {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("invalid transaction UUID: %w", err)
+		}
+	}
+	return nil
+}
+
+// BulkSetTransactionsPaid updates payment status for multiple active transactions.
+func (a *App) BulkSetTransactionsPaid(uuids []string, isPaid bool) (int, error) {
+	if err := validateTransactionUUIDs(uuids); err != nil {
+		return 0, err
+	}
+	return a.db.BulkSetTransactionsPaid(uuids, isPaid)
+}
+
+// BulkSetTransactionsReconciled updates reconciliation status for multiple active transactions.
+func (a *App) BulkSetTransactionsReconciled(uuids []string, reconciled bool) (int, error) {
+	if err := validateTransactionUUIDs(uuids); err != nil {
+		return 0, err
+	}
+	return a.db.BulkSetTransactionsReconciled(uuids, reconciled)
+}
+
+// BulkSoftDeleteTransactions archives multiple active transactions.
+func (a *App) BulkSoftDeleteTransactions(uuids []string) (int, error) {
+	if err := validateTransactionUUIDs(uuids); err != nil {
+		return 0, err
+	}
+	return a.db.BulkSoftDeleteTransactions(uuids)
+}
+
+// BulkRestoreTransactions restores multiple archived transactions.
+func (a *App) BulkRestoreTransactions(uuids []string) (int, error) {
+	if err := validateTransactionUUIDs(uuids); err != nil {
+		return 0, err
+	}
+	return a.db.BulkRestoreTransactions(uuids)
+}
+
 // --- SETTINGS CRUD BRIDGE ---
 
 func (a *App) GetSettings(tableName string) ([]models.SettingItem, error) {
@@ -522,6 +566,11 @@ func (a *App) GetTransactionByID(uuid string) (models.Transaction, error) {
 // Ex: { "description": "market", "category": "Variable Expenses" }
 func (a *App) GetTransactions(filters models.TransactionFilters) ([]models.Transaction, error) {
 	return a.db.GetTransactions(filters)
+}
+
+// GetTransactionsPage returns one paginated slice of transactions matching the given filters.
+func (a *App) GetTransactionsPage(filters models.TransactionFilters) (models.TransactionPage, error) {
+	return a.db.GetTransactionsPage(filters)
 }
 
 // InspectStatementCSV returns columns and detected mappings without changing data.

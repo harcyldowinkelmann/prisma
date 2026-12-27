@@ -23,15 +23,32 @@ type Transaction struct {
 
 // TransactionFilters contains the optional criteria for transaction searches.
 type TransactionFilters struct {
+	Search          *string `json:"search"`
 	Description     *string `json:"description"`
 	AmountCents     *int64  `json:"amount_cents"`
+	MinAmountCents  *int64  `json:"min_amount_cents"`
+	MaxAmountCents  *int64  `json:"max_amount_cents"`
 	Date            *string `json:"date"`
 	StartDate       *string `json:"start_date"`
 	EndDate         *string `json:"end_date"`
 	Category        *string `json:"category"`
+	Subcategory     *string `json:"subcategory"`
+	PaymentMethod   *string `json:"payment_method"`
+	Tag             *string `json:"tag"`
 	IsPaid          *bool   `json:"is_paid"`
 	Reconciled      *bool   `json:"reconciled"`
 	IncludeArchived bool    `json:"include_archived"`
+	OnlyArchived    bool    `json:"only_archived"`
+	Page            int     `json:"page"`
+	PageSize        int     `json:"page_size"`
+}
+
+// TransactionPage contains one page of matching transactions and the total count.
+type TransactionPage struct {
+	Items      []Transaction `json:"items"`
+	TotalCount int           `json:"total_count"`
+	Page       int           `json:"page"`
+	PageSize   int           `json:"page_size"`
 }
 
 // SettingItem is a generic model for settings like subcategories, payment methods, and tags.

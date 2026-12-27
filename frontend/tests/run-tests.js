@@ -11,6 +11,7 @@ import './recurring-planning-tests.js';
 import './installment-planning-tests.js';
 import './settings-tests.js';
 import './reports-tests.js';
+import './transactions-tests.js';
 
 assert.equal(centsToDecimalString(1), '0.01');
 assert.equal(centsToDecimalString(10), '0.10');

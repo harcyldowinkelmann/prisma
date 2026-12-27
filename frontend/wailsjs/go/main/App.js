@@ -18,6 +18,22 @@ export function ArchiveRemainingInstallments(arg1) {
   return window['go']['main']['App']['ArchiveRemainingInstallments'](arg1);
 }
 
+export function BulkRestoreTransactions(arg1) {
+  return window['go']['main']['App']['BulkRestoreTransactions'](arg1);
+}
+
+export function BulkSetTransactionsPaid(arg1, arg2) {
+  return window['go']['main']['App']['BulkSetTransactionsPaid'](arg1, arg2);
+}
+
+export function BulkSetTransactionsReconciled(arg1, arg2) {
+  return window['go']['main']['App']['BulkSetTransactionsReconciled'](arg1, arg2);
+}
+
+export function BulkSoftDeleteTransactions(arg1) {
+  return window['go']['main']['App']['BulkSoftDeleteTransactions'](arg1);
+}
+
 export function CopyBudgetsFromPreviousMonth(arg1) {
   return window['go']['main']['App']['CopyBudgetsFromPreviousMonth'](arg1);
 }
@@ -92,6 +108,10 @@ export function GetTransactionByID(arg1) {
 
 export function GetTransactions(arg1) {
   return window['go']['main']['App']['GetTransactions'](arg1);
+}
+
+export function GetTransactionsPage(arg1) {
+  return window['go']['main']['App']['GetTransactionsPage'](arg1);
 }
 
 export function ImportStatementRows(arg1, arg2) {

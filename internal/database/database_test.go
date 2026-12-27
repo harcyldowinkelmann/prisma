@@ -1914,6 +1914,112 @@ func TestGetCashFlowReportBuildsMonthlyEvolutionIncludingEmptyMonths(t *testing.
 	assertFloatEqual(t, "savings rate", report.SavingsRate, 12.5)
 }
 
+func TestGetTransactionsPageSupportsAdvancedFiltersAndPagination(t *testing.T) {
+	repo := newTestRepository(t)
+
+	strPtr := func(value string) *string { return &value }
+	intPtr := func(value int64) *int64 { return &value }
+
+	fixtures := []models.Transaction{
+		{UUID: uuid.New(), Description: "Flight", AmountCents: 90000, Date: "2027-05-05", Category: "Variable Expenses", Subcategory: "Travel", PaymentMethod: "Credit Card", Tags: "trip, work", IsPaid: true, Active: true},
+		{UUID: uuid.New(), Description: "Hotel", AmountCents: 50000, Date: "2027-05-04", Category: "Variable Expenses", Subcategory: "Travel", PaymentMethod: "Credit Card", Tags: "trippy, fun", IsPaid: false, Active: true},
+		{UUID: uuid.New(), Description: "Lunch", AmountCents: 4500, Date: "2027-05-03", Category: "Variable Expenses", Subcategory: "Food", PaymentMethod: "PIX", Tags: "work", IsPaid: true, Active: true},
+		{UUID: uuid.New(), Description: "Coffee", AmountCents: 1200, Date: "2027-05-02", Category: "Variable Expenses", Subcategory: "Food", PaymentMethod: "Cash", Tags: "", IsPaid: true, Active: true},
+		{UUID: uuid.New(), Description: "Archived Ticket", AmountCents: 30000, Date: "2027-05-01", Category: "Variable Expenses", Subcategory: "Travel", PaymentMethod: "PIX", Tags: "trip", IsPaid: false, Active: false},
+	}
+	for _, tx := range fixtures {
+		saveTestTransaction(t, repo, tx)
+	}
+
+	// Exact tag filter: "trip" matches "trip, work" and does NOT match "trippy, fun".
+	tagPage, err := repo.GetTransactionsPage(models.TransactionFilters{Tag: strPtr("trip")})
+	if err != nil || tagPage.TotalCount != 1 || len(tagPage.Items) != 1 || tagPage.Items[0].Description != "Flight" {
+		t.Fatalf("expected exact tag filter to match only Flight, got %#v, %v", tagPage, err)
+	}
+
+	// Subcategory + PaymentMethod + Amount range filter.
+	comboPage, err := repo.GetTransactionsPage(models.TransactionFilters{
+		Subcategory:    strPtr("Food"),
+		PaymentMethod:  strPtr("PIX"),
+		MinAmountCents: intPtr(2000),
+		MaxAmountCents: intPtr(10000),
+	})
+	if err != nil || comboPage.TotalCount != 1 || comboPage.Items[0].Description != "Lunch" {
+		t.Fatalf("expected combined filter to match only Lunch, got %#v, %v", comboPage, err)
+	}
+
+	// Multi-field search matches payment method and tags too.
+	searchPage, err := repo.GetTransactionsPage(models.TransactionFilters{Search: strPtr("trippy")})
+	if err != nil || searchPage.TotalCount != 1 || searchPage.Items[0].Description != "Hotel" {
+		t.Fatalf("expected search filter to match Hotel by tag, got %#v, %v", searchPage, err)
+	}
+
+	// OnlyArchived returns only archived rows.
+	archivedPage, err := repo.GetTransactionsPage(models.TransactionFilters{OnlyArchived: true})
+	if err != nil || archivedPage.TotalCount != 1 || archivedPage.Items[0].Description != "Archived Ticket" {
+		t.Fatalf("expected OnlyArchived to match Archived Ticket, got %#v, %v", archivedPage, err)
+	}
+
+	// Pagination returns exact slices and clamps out-of-range page numbers.
+	page1, err := repo.GetTransactionsPage(models.TransactionFilters{Page: 1, PageSize: 2})
+	if err != nil || page1.TotalCount != 4 || len(page1.Items) != 2 || page1.Items[0].Description != "Flight" || page1.Items[1].Description != "Hotel" {
+		t.Fatalf("unexpected page 1: %#v, %v", page1, err)
+	}
+	pageClamped, err := repo.GetTransactionsPage(models.TransactionFilters{Page: 99, PageSize: 2})
+	if err != nil || pageClamped.Page != 2 || len(pageClamped.Items) != 2 || pageClamped.Items[0].Description != "Lunch" || pageClamped.Items[1].Description != "Coffee" {
+		t.Fatalf("expected page 99 to clamp to page 2, got %#v, %v", pageClamped, err)
+	}
+}
+
+func TestBulkTransactionActionsUpdateAtomically(t *testing.T) {
+	repo := newTestRepository(t)
+
+	id1, id2, archivedID := uuid.New(), uuid.New(), uuid.New()
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: id1, Description: "Bill 1", AmountCents: 1000, Date: "2027-05-01",
+		Category: "Fixed Expenses", IsPaid: false, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: id2, Description: "Bill 2", AmountCents: 2000, Date: "2027-05-02",
+		Category: "Fixed Expenses", IsPaid: false, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: archivedID, Description: "Old Bill", AmountCents: 3000, Date: "2027-05-03",
+		Category: "Fixed Expenses", IsPaid: false, Active: false,
+	})
+
+	// Bulk reconcile deduplicates IDs, ignores archived rows, and marks matched active rows paid.
+	reconciled, err := repo.BulkSetTransactionsReconciled([]string{id1.String(), id1.String(), id2.String(), archivedID.String()}, true)
+	if err != nil || reconciled != 2 {
+		t.Fatalf("expected 2 reconciled, got %d, %v", reconciled, err)
+	}
+	tx1, _ := repo.GetTransactionByID(id1.String())
+	tx2, _ := repo.GetTransactionByID(id2.String())
+	if !tx1.Reconciled || !tx1.IsPaid || !tx2.Reconciled || !tx2.IsPaid {
+		t.Fatalf("expected both active rows paid and reconciled: %#v, %#v", tx1, tx2)
+	}
+
+	// Bulk mark pending clears reconciliation on both active rows.
+	unpaid, err := repo.BulkSetTransactionsPaid([]string{id1.String(), id2.String()}, false)
+	if err != nil || unpaid != 2 {
+		t.Fatalf("expected 2 marked pending, got %d, %v", unpaid, err)
+	}
+	tx1, _ = repo.GetTransactionByID(id1.String())
+	if tx1.IsPaid || tx1.Reconciled {
+		t.Fatalf("expected pending and unreconciled after bulk mark pending: %#v", tx1)
+	}
+
+	// Bulk archive and bulk restore.
+	archivedCount, err := repo.BulkSoftDeleteTransactions([]string{id1.String(), id2.String()})
+	if err != nil || archivedCount != 2 {
+		t.Fatalf("expected 2 archived, got %d, %v", archivedCount, err)
+	}
+	restoredCount, err := repo.BulkRestoreTransactions([]string{id1.String(), id2.String(), archivedID.String()})
+	if err != nil || restoredCount != 3 {
+		t.Fatalf("expected 3 restored, got %d, %v", restoredCount, err)
+	}
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

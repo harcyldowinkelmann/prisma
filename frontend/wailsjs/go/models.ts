@@ -550,31 +550,67 @@ export namespace models {
 	    }
 	}
 	export class TransactionFilters {
+	    search?: string;
 	    description?: string;
 	    amount_cents?: number;
+	    min_amount_cents?: number;
+	    max_amount_cents?: number;
 	    date?: string;
 	    start_date?: string;
 	    end_date?: string;
 	    category?: string;
+	    subcategory?: string;
+	    payment_method?: string;
+	    tag?: string;
 	    is_paid?: boolean;
 	    reconciled?: boolean;
 	    include_archived: boolean;
-	
+	    only_archived?: boolean;
+	    page?: number;
+	    page_size?: number;
+
 	    static createFrom(source: any = {}) {
 	        return new TransactionFilters(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.search = source["search"];
 	        this.description = source["description"];
 	        this.amount_cents = source["amount_cents"];
+	        this.min_amount_cents = source["min_amount_cents"];
+	        this.max_amount_cents = source["max_amount_cents"];
 	        this.date = source["date"];
 	        this.start_date = source["start_date"];
 	        this.end_date = source["end_date"];
 	        this.category = source["category"];
+	        this.subcategory = source["subcategory"];
+	        this.payment_method = source["payment_method"];
+	        this.tag = source["tag"];
 	        this.is_paid = source["is_paid"];
 	        this.reconciled = source["reconciled"];
 	        this.include_archived = source["include_archived"];
+	        this.only_archived = source["only_archived"];
+	        this.page = source["page"];
+	        this.page_size = source["page_size"];
+	    }
+	}
+	export class TransactionPage {
+	    items: Transaction[];
+	    total_count: number;
+	    page: number;
+	    page_size: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TransactionPage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = source["items"]?.map((item: any) => Transaction.createFrom(item));
+	        this.total_count = source["total_count"];
+	        this.page = source["page"];
+	        this.page_size = source["page_size"];
 	    }
 	}
 

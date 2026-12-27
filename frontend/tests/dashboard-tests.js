@@ -289,7 +289,7 @@ try {
   const txView = scope.run(() => setupComponent('../src/components/Transactions.vue', {
     confirm: () => { txConfirmCalls++; return txAllowConfirm; },
     GetCategories: async () => [{ uuid: 'c1', name: 'Fixed Expenses', type: -1 }],
-    GetTransactions: async () => txRows.map(row => ({ ...row })),
+    GetTransactionsPage: async () => ({ items: txRows.map(row => ({ ...row })), total_count: txRows.length, page: 1, page_size: 50 }),
     SetTransactionPaid: async (id, isPaid) => {
       const target = txRows.find(row => row.id === id);
       target.is_paid = isPaid;

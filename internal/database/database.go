@@ -953,67 +953,249 @@ func (r *Repository) SetTransactionReconciled(transactionUUID string, reconciled
 	return nil
 }
 
-// Fetches active transactions based on optional filters
-func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]models.Transaction, error) {
-	var queryBuilder strings.Builder
-	queryBuilder.WriteString("SELECT " + transactionColumns + " FROM transactions WHERE 1 = 1")
+// BulkSetTransactionsPaid updates the payment state for multiple active transactions atomically.
+func (r *Repository) BulkSetTransactionsPaid(transactionUUIDs []string, isPaid bool) (int, error) {
+	if len(transactionUUIDs) == 0 {
+		return 0, fmt.Errorf("select at least one transaction")
+	}
+	return r.runBulkTransactionUpdate(transactionUUIDs, `
+		UPDATE transactions
+		SET is_paid = ?,
+		    reconciled = CASE WHEN ? = 0 THEN 0 ELSE reconciled END,
+		    notified_at = ''
+		WHERE uuid = ? AND active = 1;
+	`, func(id string) []any { return []any{isPaid, isPaid, id} })
+}
 
-	// args are the values for the '?' placeholders
+// BulkSetTransactionsReconciled updates reconciliation state for multiple active transactions atomically.
+func (r *Repository) BulkSetTransactionsReconciled(transactionUUIDs []string, reconciled bool) (int, error) {
+	if len(transactionUUIDs) == 0 {
+		return 0, fmt.Errorf("select at least one transaction")
+	}
+	return r.runBulkTransactionUpdate(transactionUUIDs, `
+		UPDATE transactions
+		SET reconciled = ?,
+		    is_paid = CASE WHEN ? = 1 THEN 1 ELSE is_paid END,
+		    notified_at = CASE WHEN ? = 1 THEN '' ELSE notified_at END
+		WHERE uuid = ? AND active = 1;
+	`, func(id string) []any { return []any{reconciled, reconciled, reconciled, id} })
+}
+
+// BulkSoftDeleteTransactions archives multiple active transactions atomically.
+func (r *Repository) BulkSoftDeleteTransactions(transactionUUIDs []string) (int, error) {
+	if len(transactionUUIDs) == 0 {
+		return 0, fmt.Errorf("select at least one transaction")
+	}
+	return r.runBulkTransactionUpdate(transactionUUIDs, `
+		UPDATE transactions
+		SET active = 0
+		WHERE uuid = ? AND active = 1;
+	`, func(id string) []any { return []any{id} })
+}
+
+// BulkRestoreTransactions restores multiple archived transactions atomically.
+func (r *Repository) BulkRestoreTransactions(transactionUUIDs []string) (int, error) {
+	if len(transactionUUIDs) == 0 {
+		return 0, fmt.Errorf("select at least one transaction")
+	}
+	return r.runBulkTransactionUpdate(transactionUUIDs, `
+		UPDATE transactions
+		SET active = 1, notified_at = ''
+		WHERE uuid = ? AND active = 0;
+	`, func(id string) []any { return []any{id} })
+}
+
+func (r *Repository) runBulkTransactionUpdate(transactionUUIDs []string, query string, argsFor func(string) []any) (int, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("error starting bulk transaction update: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(query)
+	if err != nil {
+		return 0, fmt.Errorf("error preparing bulk transaction update: %w", err)
+	}
+	defer stmt.Close()
+
+	seen := make(map[string]bool, len(transactionUUIDs))
+	updated := 0
+	for _, id := range transactionUUIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		res, err := stmt.Exec(argsFor(id)...)
+		if err != nil {
+			return 0, fmt.Errorf("error updating transaction %s: %w", id, err)
+		}
+		rowsAffected, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("error verifying bulk update: %w", err)
+		}
+		updated += int(rowsAffected)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("error committing bulk transaction update: %w", err)
+	}
+	return updated, nil
+}
+
+func buildTransactionFilterClause(filters models.TransactionFilters) (string, []interface{}) {
+	var whereBuilder strings.Builder
+	whereBuilder.WriteString(" WHERE 1 = 1")
 	var args []interface{}
 
-	if !filters.IncludeArchived {
-		queryBuilder.WriteString(" AND active = 1")
+	if filters.OnlyArchived {
+		whereBuilder.WriteString(" AND active = 0")
+	} else if !filters.IncludeArchived {
+		whereBuilder.WriteString(" AND active = 1")
+	}
+
+	if filters.Search != nil && strings.TrimSpace(*filters.Search) != "" {
+		pattern := "%" + strings.ToLower(strings.TrimSpace(*filters.Search)) + "%"
+		whereBuilder.WriteString(` AND (
+			LOWER(description) LIKE ?
+			OR LOWER(category) LIKE ?
+			OR LOWER(COALESCE(subcategory, '')) LIKE ?
+			OR LOWER(COALESCE(payment_method, '')) LIKE ?
+			OR LOWER(COALESCE(installments, '')) LIKE ?
+			OR LOWER(COALESCE(tags, '')) LIKE ?
+		)`)
+		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 
 	// Filter by Description (using LIKE)
 	if filters.Description != nil && *filters.Description != "" {
-		queryBuilder.WriteString(" AND description LIKE ?")
+		whereBuilder.WriteString(" AND description LIKE ?")
 		args = append(args, "%"+*filters.Description+"%")
 	}
 
-	// Filter by Amount (exact)
+	// Filter by Amount (exact or range)
 	if filters.AmountCents != nil {
-		queryBuilder.WriteString(" AND amount_cents = ?")
+		whereBuilder.WriteString(" AND amount_cents = ?")
 		args = append(args, *filters.AmountCents)
 	}
+	if filters.MinAmountCents != nil {
+		whereBuilder.WriteString(" AND amount_cents >= ?")
+		args = append(args, *filters.MinAmountCents)
+	}
+	if filters.MaxAmountCents != nil {
+		whereBuilder.WriteString(" AND amount_cents <= ?")
+		args = append(args, *filters.MaxAmountCents)
+	}
 
-	// Filter by Date (exact)
+	// Filter by Date (exact or range)
 	if filters.Date != nil && *filters.Date != "" {
-		queryBuilder.WriteString(" AND date = ?")
+		whereBuilder.WriteString(" AND date = ?")
 		args = append(args, *filters.Date)
 	}
 	if filters.StartDate != nil && *filters.StartDate != "" {
-		queryBuilder.WriteString(" AND date >= ?")
+		whereBuilder.WriteString(" AND date >= ?")
 		args = append(args, *filters.StartDate)
 	}
 	if filters.EndDate != nil && *filters.EndDate != "" {
-		queryBuilder.WriteString(" AND date <= ?")
+		whereBuilder.WriteString(" AND date <= ?")
 		args = append(args, *filters.EndDate)
 	}
 
-	// Filter by Category (exact)
+	// Filter by Category, Subcategory, PaymentMethod, Tag
 	if filters.Category != nil && *filters.Category != "" {
-		queryBuilder.WriteString(" AND category = ?")
+		whereBuilder.WriteString(" AND category = ?")
 		args = append(args, *filters.Category)
 	}
+	if filters.Subcategory != nil && strings.TrimSpace(*filters.Subcategory) != "" {
+		whereBuilder.WriteString(" AND TRIM(COALESCE(subcategory, '')) = ?")
+		args = append(args, strings.TrimSpace(*filters.Subcategory))
+	}
+	if filters.PaymentMethod != nil && strings.TrimSpace(*filters.PaymentMethod) != "" {
+		whereBuilder.WriteString(" AND TRIM(COALESCE(payment_method, '')) = ?")
+		args = append(args, strings.TrimSpace(*filters.PaymentMethod))
+	}
+	if filters.Tag != nil && strings.TrimSpace(*filters.Tag) != "" {
+		tagPattern := "%," + strings.ToLower(strings.TrimSpace(*filters.Tag)) + ",%"
+		whereBuilder.WriteString(" AND ',' || REPLACE(REPLACE(LOWER(TRIM(COALESCE(tags, ''))), ', ', ','), ' ,', ',') || ',' LIKE ?")
+		args = append(args, tagPattern)
+	}
 	if filters.IsPaid != nil {
-		queryBuilder.WriteString(" AND is_paid = ?")
+		whereBuilder.WriteString(" AND is_paid = ?")
 		args = append(args, *filters.IsPaid)
 	}
 	if filters.Reconciled != nil {
-		queryBuilder.WriteString(" AND reconciled = ?")
+		whereBuilder.WriteString(" AND reconciled = ?")
 		args = append(args, *filters.Reconciled)
 	}
 
-	queryBuilder.WriteString(" ORDER BY date DESC, description ASC;")
+	return whereBuilder.String(), args
+}
 
-	rows, err := r.db.Query(queryBuilder.String(), args...)
+// Fetches transactions based on optional filters
+func (r *Repository) GetTransactions(filters models.TransactionFilters) ([]models.Transaction, error) {
+	whereClause, args := buildTransactionFilterClause(filters)
+	query := "SELECT " + transactionColumns + " FROM transactions" + whereClause + " ORDER BY date DESC, description ASC;"
+
+	rows, err := r.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("error executing dynamic search: %w", err)
 	}
 	defer rows.Close()
 
 	return r.scanTransactions(rows)
+}
+
+// GetTransactionsPage returns a paginated slice of filtered transactions and the total matching count.
+func (r *Repository) GetTransactionsPage(filters models.TransactionFilters) (models.TransactionPage, error) {
+	page := filters.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := filters.PageSize
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	if pageSize > 500 {
+		pageSize = 500
+	}
+
+	result := models.TransactionPage{
+		Items:    []models.Transaction{},
+		Page:     page,
+		PageSize: pageSize,
+	}
+
+	whereClause, args := buildTransactionFilterClause(filters)
+	countQuery := "SELECT COUNT(*) FROM transactions" + whereClause + ";"
+	if err := r.db.QueryRow(countQuery, args...).Scan(&result.TotalCount); err != nil {
+		return result, fmt.Errorf("error counting filtered transactions: %w", err)
+	}
+	if result.TotalCount == 0 {
+		result.Page = 1
+		return result, nil
+	}
+
+	totalPages := (result.TotalCount + pageSize - 1) / pageSize
+	if page > totalPages {
+		page = totalPages
+	}
+	result.Page = page
+
+	offset := (page - 1) * pageSize
+	query := "SELECT " + transactionColumns + " FROM transactions" + whereClause + " ORDER BY date DESC, description ASC, uuid ASC LIMIT ? OFFSET ?;"
+	pageArgs := append(append([]interface{}{}, args...), pageSize, offset)
+	rows, err := r.db.Query(query, pageArgs...)
+	if err != nil {
+		return result, fmt.Errorf("error executing paginated search: %w", err)
+	}
+	defer rows.Close()
+
+	items, err := r.scanTransactions(rows)
+	if err != nil {
+		return result, err
+	}
+	if items != nil {
+		result.Items = items
+	}
+	return result, nil
 }
 
 const statementMatchDateWindowDays = 3
