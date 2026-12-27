@@ -503,6 +503,16 @@ func (a *App) GetSpendingReport(startDate string, endDate string) (models.Spendi
 	return a.db.GetSpendingReport(startDate, endDate)
 }
 
+// GetIncomeReport returns income breakdowns for an inclusive date range.
+func (a *App) GetIncomeReport(startDate string, endDate string) (models.SpendingReport, error) {
+	return a.db.GetIncomeReport(startDate, endDate)
+}
+
+// GetCashFlowReport returns monthly income, expense, and balance totals for an inclusive date range.
+func (a *App) GetCashFlowReport(startDate string, endDate string) (models.CashFlowReport, error) {
+	return a.db.GetCashFlowReport(startDate, endDate)
+}
+
 // Fetches an active Transaction by its UUID
 func (a *App) GetTransactionByID(uuid string) (models.Transaction, error) {
 	return a.db.GetTransactionByID(uuid)

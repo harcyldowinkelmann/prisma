@@ -22,11 +22,15 @@ export function GenerateRecurringTransactions(arg1:string):Promise<number>;
 
 export function GetBudgetSummaries(arg1:string):Promise<Array<models.BudgetSummary>>;
 
+export function GetCashFlowReport(arg1:string,arg2:string):Promise<models.CashFlowReport>;
+
 export function GetCategories():Promise<Array<models.Category>>;
 
 export function GetCurrencyCode():Promise<string>;
 
 export function GetFinancialMetrics(arg1:string,arg2:string):Promise<models.FinancialMetrics>;
+
+export function GetIncomeReport(arg1:string,arg2:string):Promise<models.SpendingReport>;
 
 export function GetInstallmentPlans():Promise<Array<models.InstallmentPlan>>;
 

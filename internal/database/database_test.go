@@ -1804,6 +1804,116 @@ func TestCopyBudgetsFromPreviousMonthCopiesActiveExpenseBudgetsWithoutOverwritin
 	}
 }
 
+func TestGetIncomeReportGroupsActiveIncomeAndExcludesExpensesAndArchived(t *testing.T) {
+	repo := newTestRepository(t)
+
+	if err := repo.AddCategory("Freelance", 1); err != nil {
+		t.Fatalf("add Freelance category: %v", err)
+	}
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Salary", AmountCents: 400000, Date: "2027-02-05",
+		Category: "Incomes", Subcategory: "Payroll", PaymentMethod: "Bank Transfer", Tags: "job",
+		IsPaid: true, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Client invoice", AmountCents: 100000, Date: "2027-02-20",
+		Category: "Freelance", Subcategory: "Consulting", PaymentMethod: "PIX", Tags: "side",
+		IsPaid: false, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Archived bonus", AmountCents: 50000, Date: "2027-02-15",
+		Category: "Incomes", IsPaid: true, Active: false,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Rent", AmountCents: 150000, Date: "2027-02-10",
+		Category: "Fixed Expenses", IsPaid: true, Active: true,
+	})
+
+	report, err := repo.GetIncomeReport("2027-02-01", "2027-02-28")
+	if err != nil {
+		t.Fatalf("get income report: %v", err)
+	}
+	assertInt64Equal(t, "total income", report.TotalExpensesCents, 500000)
+	assertInt64Equal(t, "received income", report.PaidExpensesCents, 400000)
+	assertInt64Equal(t, "pending income", report.PendingExpensesCents, 100000)
+	if report.TransactionCount != 2 {
+		t.Fatalf("expected 2 income transactions, got %d", report.TransactionCount)
+	}
+	assertReportGroup(t, report.ByCategory, "Incomes", 400000, 400000, 0, 1, 80.0)
+	assertReportGroup(t, report.ByCategory, "Freelance", 100000, 0, 100000, 1, 20.0)
+	assertReportGroup(t, report.BySubcategory, "Payroll", 400000, 400000, 0, 1, 80.0)
+	assertReportGroup(t, report.ByPaymentMethod, "PIX", 100000, 0, 100000, 1, 20.0)
+	assertReportGroup(t, report.ByTag, "job", 400000, 400000, 0, 1, 80.0)
+}
+
+func TestGetCashFlowReportBuildsMonthlyEvolutionIncludingEmptyMonths(t *testing.T) {
+	repo := newTestRepository(t)
+
+	if _, err := repo.GetCashFlowReport("2027-02-01", "2027-01-01"); err == nil {
+		t.Fatal("expected start after end to fail")
+	}
+
+	// Nov 2026: 3000 received income, 1200 paid expense, 300 pending expense.
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Nov salary", AmountCents: 300000, Date: "2026-11-05",
+		Category: "Incomes", IsPaid: true, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Nov rent", AmountCents: 120000, Date: "2026-11-10",
+		Category: "Fixed Expenses", IsPaid: true, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Nov bill", AmountCents: 30000, Date: "2026-11-20",
+		Category: "Variable Expenses", IsPaid: false, Active: true,
+	})
+	// Dec 2026: only an archived expense (must remain zero in active cash flow).
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Archived Dec", AmountCents: 99900, Date: "2026-12-12",
+		Category: "Variable Expenses", IsPaid: true, Active: false,
+	})
+	// Jan 2027: 1000 pending income, 2000 paid expense.
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Jan invoice", AmountCents: 100000, Date: "2027-01-15",
+		Category: "Incomes", IsPaid: false, Active: true,
+	})
+	saveTestTransaction(t, repo, models.Transaction{
+		UUID: uuid.New(), Description: "Jan travel", AmountCents: 200000, Date: "2027-01-22",
+		Category: "Variable Expenses", IsPaid: true, Active: true,
+	})
+
+	report, err := repo.GetCashFlowReport("2026-11-01", "2027-01-31")
+	if err != nil {
+		t.Fatalf("get cash flow report: %v", err)
+	}
+	if len(report.Months) != 3 {
+		t.Fatalf("expected 3 months including empty Dec 2026, got %#v", report.Months)
+	}
+
+	nov, dec, jan := report.Months[0], report.Months[1], report.Months[2]
+	if nov.Month != "2026-11" || dec.Month != "2026-12" || jan.Month != "2027-01" {
+		t.Fatalf("unexpected month sequence: %#v", report.Months)
+	}
+	assertInt64Equal(t, "nov actual balance", nov.ActualBalanceCents, 180000)
+	assertInt64Equal(t, "nov expected balance", nov.ExpectedBalanceCents, 150000)
+	assertInt64Equal(t, "dec income", dec.TotalIncomeCents, 0)
+	assertInt64Equal(t, "dec expenses", dec.TotalExpensesCents, 0)
+	assertInt64Equal(t, "jan actual balance", jan.ActualBalanceCents, -200000)
+	assertInt64Equal(t, "jan expected balance", jan.ExpectedBalanceCents, -100000)
+
+	assertInt64Equal(t, "total income", report.TotalIncomeCents, 400000)
+	assertInt64Equal(t, "received income", report.ReceivedIncomeCents, 300000)
+	assertInt64Equal(t, "pending income", report.PendingIncomeCents, 100000)
+	assertInt64Equal(t, "total expenses", report.TotalExpensesCents, 350000)
+	assertInt64Equal(t, "paid expenses", report.PaidExpensesCents, 320000)
+	assertInt64Equal(t, "pending expenses", report.PendingExpensesCents, 30000)
+	assertInt64Equal(t, "overall actual balance", report.ActualBalanceCents, -20000)
+	assertInt64Equal(t, "overall expected balance", report.ExpectedBalanceCents, 50000)
+	if !report.HasIncome {
+		t.Fatal("expected HasIncome to be true")
+	}
+	assertFloatEqual(t, "savings rate", report.SavingsRate, 12.5)
+}
+
 func assertFloatEqual(t *testing.T, label string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 0.000001 {

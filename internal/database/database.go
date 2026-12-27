@@ -291,6 +291,15 @@ func (r *Repository) GetFinancialMetrics(startDate string, endDate string) (mode
 
 // GetSpendingReport groups active expenses for an inclusive date range.
 func (r *Repository) GetSpendingReport(startDate string, endDate string) (models.SpendingReport, error) {
+	return r.getTransactionReport(startDate, endDate, -1)
+}
+
+// GetIncomeReport groups active income for an inclusive date range.
+func (r *Repository) GetIncomeReport(startDate string, endDate string) (models.SpendingReport, error) {
+	return r.getTransactionReport(startDate, endDate, 1)
+}
+
+func (r *Repository) getTransactionReport(startDate string, endDate string, categoryType int) (models.SpendingReport, error) {
 	report := models.SpendingReport{
 		StartDate:       startDate,
 		EndDate:         endDate,
@@ -318,11 +327,11 @@ func (r *Repository) GetSpendingReport(startDate string, endDate string) (models
 		FROM transactions t
 		INNER JOIN categories c ON c.name = t.category
 		WHERE t.active = 1
-		  AND c.type = -1
+		  AND c.type = ?
 		  AND t.date BETWEEN ? AND ?;
-	`, startDate, endDate)
+	`, categoryType, startDate, endDate)
 	if err != nil {
-		return report, fmt.Errorf("error calculating spending report: %w", err)
+		return report, fmt.Errorf("error calculating transaction report: %w", err)
 	}
 	defer rows.Close()
 
@@ -341,7 +350,7 @@ func (r *Repository) GetSpendingReport(startDate string, endDate string) (models
 			tags          string
 		)
 		if err := rows.Scan(&amountCents, &isPaid, &category, &subcategory, &paymentMethod, &tags); err != nil {
-			return report, fmt.Errorf("error scanning spending report: %w", err)
+			return report, fmt.Errorf("error scanning transaction report: %w", err)
 		}
 
 		if report.TotalExpensesCents, err = addReportCents(report.TotalExpensesCents, amountCents); err != nil {
@@ -377,13 +386,136 @@ func (r *Repository) GetSpendingReport(startDate string, endDate string) (models
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return report, fmt.Errorf("error iterating spending report: %w", err)
+		return report, fmt.Errorf("error iterating transaction report: %w", err)
 	}
 
 	report.ByCategory = finalizeReportGroups(categoryGroups, report.TotalExpensesCents)
 	report.BySubcategory = finalizeReportGroups(subcategoryGroups, report.TotalExpensesCents)
 	report.ByPaymentMethod = finalizeReportGroups(paymentMethodGroups, report.TotalExpensesCents)
 	report.ByTag = finalizeReportGroups(tagGroups, report.TotalExpensesCents)
+	return report, nil
+}
+
+// GetCashFlowReport summarizes active income and expenses across an inclusive date range and per month.
+func (r *Repository) GetCashFlowReport(startDate string, endDate string) (models.CashFlowReport, error) {
+	report := models.CashFlowReport{
+		StartDate: startDate,
+		EndDate:   endDate,
+		Months:    []models.MonthlyCashFlow{},
+	}
+
+	start, err := time.Parse("2006-01-02", startDate)
+	if err != nil {
+		return report, fmt.Errorf("invalid start date %q: %w", startDate, err)
+	}
+	end, err := time.Parse("2006-01-02", endDate)
+	if err != nil {
+		return report, fmt.Errorf("invalid end date %q: %w", endDate, err)
+	}
+	if start.After(end) {
+		return report, fmt.Errorf("start date must not be after end date")
+	}
+
+	monthCursor := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
+	endMonth := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
+	monthIndex := make(map[string]int)
+	for !monthCursor.After(endMonth) {
+		key := monthCursor.Format("2006-01")
+		monthIndex[key] = len(report.Months)
+		report.Months = append(report.Months, models.MonthlyCashFlow{Month: key})
+		monthCursor = monthCursor.AddDate(0, 1, 0)
+	}
+
+	rows, err := r.db.Query(`
+		SELECT substr(t.date, 1, 7), c.type, t.amount_cents, t.is_paid
+		FROM transactions t
+		INNER JOIN categories c ON c.name = t.category
+		WHERE t.active = 1
+		  AND c.type IN (1, -1)
+		  AND t.date BETWEEN ? AND ?;
+	`, startDate, endDate)
+	if err != nil {
+		return report, fmt.Errorf("error calculating cash flow report: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			monthKey     string
+			categoryType int
+			amountCents  int64
+			isPaid       bool
+		)
+		if err := rows.Scan(&monthKey, &categoryType, &amountCents, &isPaid); err != nil {
+			return report, fmt.Errorf("error scanning cash flow report: %w", err)
+		}
+		idx, ok := monthIndex[monthKey]
+		if !ok {
+			continue
+		}
+		bucket := &report.Months[idx]
+		switch categoryType {
+		case 1:
+			if bucket.TotalIncomeCents, err = addReportCents(bucket.TotalIncomeCents, amountCents); err != nil {
+				return report, err
+			}
+			if report.TotalIncomeCents, err = addReportCents(report.TotalIncomeCents, amountCents); err != nil {
+				return report, err
+			}
+			if isPaid {
+				if bucket.ReceivedIncomeCents, err = addReportCents(bucket.ReceivedIncomeCents, amountCents); err != nil {
+					return report, err
+				}
+				if report.ReceivedIncomeCents, err = addReportCents(report.ReceivedIncomeCents, amountCents); err != nil {
+					return report, err
+				}
+			} else {
+				if bucket.PendingIncomeCents, err = addReportCents(bucket.PendingIncomeCents, amountCents); err != nil {
+					return report, err
+				}
+				if report.PendingIncomeCents, err = addReportCents(report.PendingIncomeCents, amountCents); err != nil {
+					return report, err
+				}
+			}
+		case -1:
+			if bucket.TotalExpensesCents, err = addReportCents(bucket.TotalExpensesCents, amountCents); err != nil {
+				return report, err
+			}
+			if report.TotalExpensesCents, err = addReportCents(report.TotalExpensesCents, amountCents); err != nil {
+				return report, err
+			}
+			if isPaid {
+				if bucket.PaidExpensesCents, err = addReportCents(bucket.PaidExpensesCents, amountCents); err != nil {
+					return report, err
+				}
+				if report.PaidExpensesCents, err = addReportCents(report.PaidExpensesCents, amountCents); err != nil {
+					return report, err
+				}
+			} else {
+				if bucket.PendingExpensesCents, err = addReportCents(bucket.PendingExpensesCents, amountCents); err != nil {
+					return report, err
+				}
+				if report.PendingExpensesCents, err = addReportCents(report.PendingExpensesCents, amountCents); err != nil {
+					return report, err
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return report, fmt.Errorf("error iterating cash flow report: %w", err)
+	}
+
+	for index := range report.Months {
+		m := &report.Months[index]
+		m.ActualBalanceCents = m.ReceivedIncomeCents - m.PaidExpensesCents
+		m.ExpectedBalanceCents = m.TotalIncomeCents - m.TotalExpensesCents
+	}
+	report.ActualBalanceCents = report.ReceivedIncomeCents - report.PaidExpensesCents
+	report.ExpectedBalanceCents = report.TotalIncomeCents - report.TotalExpensesCents
+	report.HasIncome = report.TotalIncomeCents > 0
+	if report.HasIncome {
+		report.SavingsRate = float64(report.ExpectedBalanceCents) / float64(report.TotalIncomeCents) * 100
+	}
 	return report, nil
 }
 

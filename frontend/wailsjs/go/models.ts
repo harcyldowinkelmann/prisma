@@ -26,6 +26,70 @@ export namespace models {
 	        this.over_budget = source["over_budget"];
 	    }
 	}
+	export class MonthlyCashFlow {
+	    month: string;
+	    total_income_cents: number;
+	    received_income_cents: number;
+	    pending_income_cents: number;
+	    total_expenses_cents: number;
+	    paid_expenses_cents: number;
+	    pending_expenses_cents: number;
+	    actual_balance_cents: number;
+	    expected_balance_cents: number;
+
+	    static createFrom(source: any = {}) {
+	        return new MonthlyCashFlow(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.month = source["month"];
+	        this.total_income_cents = source["total_income_cents"];
+	        this.received_income_cents = source["received_income_cents"];
+	        this.pending_income_cents = source["pending_income_cents"];
+	        this.total_expenses_cents = source["total_expenses_cents"];
+	        this.paid_expenses_cents = source["paid_expenses_cents"];
+	        this.pending_expenses_cents = source["pending_expenses_cents"];
+	        this.actual_balance_cents = source["actual_balance_cents"];
+	        this.expected_balance_cents = source["expected_balance_cents"];
+	    }
+	}
+	export class CashFlowReport {
+	    start_date: string;
+	    end_date: string;
+	    total_income_cents: number;
+	    received_income_cents: number;
+	    pending_income_cents: number;
+	    total_expenses_cents: number;
+	    paid_expenses_cents: number;
+	    pending_expenses_cents: number;
+	    actual_balance_cents: number;
+	    expected_balance_cents: number;
+	    savings_rate: number;
+	    has_income: boolean;
+	    months: MonthlyCashFlow[];
+
+	    static createFrom(source: any = {}) {
+	        return new CashFlowReport(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.start_date = source["start_date"];
+	        this.end_date = source["end_date"];
+	        this.total_income_cents = source["total_income_cents"];
+	        this.received_income_cents = source["received_income_cents"];
+	        this.pending_income_cents = source["pending_income_cents"];
+	        this.total_expenses_cents = source["total_expenses_cents"];
+	        this.paid_expenses_cents = source["paid_expenses_cents"];
+	        this.pending_expenses_cents = source["pending_expenses_cents"];
+	        this.actual_balance_cents = source["actual_balance_cents"];
+	        this.expected_balance_cents = source["expected_balance_cents"];
+	        this.savings_rate = source["savings_rate"];
+	        this.has_income = source["has_income"];
+	        this.months = source["months"]?.map((month: any) => MonthlyCashFlow.createFrom(month));
+	    }
+	}
 	export class Category {
 	    uuid: string;
 	    name: string;

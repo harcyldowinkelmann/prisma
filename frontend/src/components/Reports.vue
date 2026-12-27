@@ -1,16 +1,16 @@
 <template>
   <v-container fluid class="reports-view">
     <v-card rounded="lg" class="report-dashboard">
-      <section class="report-overview" aria-label="Spending overview">
+      <section class="report-overview" aria-label="Financial overview">
       <v-card-title class="report-header d-flex flex-wrap align-center justify-space-between ga-3">
         <div>
-          <div class="text-h5 font-weight-bold">Spending Overview</div>
+          <div class="text-h5 font-weight-bold">{{ headerTitle }}</div>
           <div class="overview-description text-body-2 text-medium-emphasis">
-            Understand how much you spent and which expenses had the greatest impact.
+            {{ headerDescription }}
           </div>
         </div>
 
-        <div class="d-flex align-center ga-1">
+        <div class="d-flex flex-wrap align-center ga-1">
           <v-btn
             icon="mdi-chevron-left"
             variant="text"
@@ -28,6 +28,20 @@
             Current Month
           </v-btn>
           <v-btn
+            variant="text"
+            size="small"
+            @click="selectRecentMonths(6)"
+          >
+            6 Months
+          </v-btn>
+          <v-btn
+            variant="text"
+            size="small"
+            @click="selectRecentMonths(12)"
+          >
+            12 Months
+          </v-btn>
+          <v-btn
             icon="mdi-chevron-right"
             variant="text"
             size="small"
@@ -38,6 +52,11 @@
         </div>
       </v-card-title>
 
+      <v-tabs v-model="reportMode" density="compact" color="primary" class="px-2">
+        <v-tab value="expenses" prepend-icon="mdi-cash-minus">Expenses</v-tab>
+        <v-tab value="income" prepend-icon="mdi-cash-plus">Income</v-tab>
+        <v-tab value="cashflow" prepend-icon="mdi-chart-bar">Cash Flow</v-tab>
+      </v-tabs>
       <v-divider></v-divider>
 
       <v-card-text class="overview-content">
@@ -78,38 +97,168 @@
           {{ errorMessage }}
         </v-alert>
 
-        <div class="summary-grid">
-          <div v-for="summary in summaryCards" :key="summary.title">
-            <v-card :color="summary.color" variant="tonal" class="summary-card fill-height">
-              <div class="d-flex align-start justify-space-between">
-                <div>
-                  <div class="text-caption text-uppercase font-weight-medium">{{ summary.title }}</div>
-                  <div class="summary-value font-weight-bold">{{ summary.value }}</div>
-                  <div class="summary-caption text-caption text-medium-emphasis">{{ summary.caption }}</div>
+        <!-- CASH FLOW VIEW -->
+        <template v-if="reportMode === 'cashflow'">
+          <div class="summary-grid">
+            <div v-for="summary in cashFlowSummaryCards" :key="summary.title">
+              <v-card :color="summary.color" variant="tonal" class="summary-card fill-height">
+                <div class="d-flex align-start justify-space-between">
+                  <div>
+                    <div class="text-caption text-uppercase font-weight-medium">{{ summary.title }}</div>
+                    <div class="summary-value font-weight-bold">{{ summary.value }}</div>
+                    <div class="summary-caption text-caption text-medium-emphasis">{{ summary.caption }}</div>
+                  </div>
+                  <v-avatar class="summary-icon" :color="summary.color" variant="tonal" size="36">
+                    <v-icon :icon="summary.icon"></v-icon>
+                  </v-avatar>
                 </div>
-                <v-avatar class="summary-icon" :color="summary.color" variant="tonal" size="36">
-                  <v-icon :icon="summary.icon"></v-icon>
-                </v-avatar>
-              </div>
-            </v-card>
+              </v-card>
+            </div>
           </div>
-        </div>
 
-        <v-alert
-          v-if="!loading && report.transaction_count === 0"
-          type="info"
-          variant="tonal"
-        >
-          No active expenses were found in this period.
-        </v-alert>
+          <v-alert
+            v-if="!loading && cashFlow.total_income_cents === 0 && cashFlow.total_expenses_cents === 0"
+            type="info"
+            variant="tonal"
+          >
+            No active transactions were found in this period.
+          </v-alert>
 
-        <div v-else class="report-charts">
+          <div v-else class="report-charts">
             <v-card variant="outlined" rounded="lg" class="chart-card distribution-card">
               <v-card-title class="panel-heading d-flex flex-wrap align-center justify-space-between ga-2">
                 <div>
-                  <div class="text-h6 font-weight-bold">Spending Distribution</div>
+                  <div class="text-h6 font-weight-bold">Monthly Evolution</div>
                   <div class="panel-description text-caption text-medium-emphasis">
-                    Ranked from the largest expense to the smallest.
+                    Income versus expenses for each month in the selected range.
+                  </div>
+                </div>
+                <div class="d-flex align-center ga-3 text-caption">
+                  <span class="d-flex align-center ga-1"><span class="legend-dot legend-dot-paid"></span>Income</span>
+                  <span class="d-flex align-center ga-1"><span class="legend-dot legend-dot-expense"></span>Expenses</span>
+                </div>
+              </v-card-title>
+              <v-divider></v-divider>
+
+              <v-card-text class="distribution-content">
+                <div class="bar-chart" role="img" aria-label="Monthly income versus expenses">
+                  <div v-for="month in cashFlow.months" :key="month.month" class="cashflow-row">
+                    <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                      <span class="text-body-2 font-weight-medium">{{ formatMonthLabel(month.month) }}</span>
+                      <div class="text-caption text-no-wrap">
+                        <span class="text-success font-weight-medium">{{ formatMoney(month.total_income_cents) }}</span>
+                        <span class="mx-1 text-medium-emphasis">/</span>
+                        <span class="text-error font-weight-medium">{{ formatMoney(month.total_expenses_cents) }}</span>
+                        <v-chip
+                          size="x-small"
+                          variant="tonal"
+                          :color="month.expected_balance_cents >= 0 ? 'success' : 'error'"
+                          class="ms-2"
+                        >
+                          {{ formatSignedMoney(month.expected_balance_cents) }}
+                        </v-chip>
+                      </div>
+                    </div>
+                    <div class="cashflow-tracks">
+                      <div class="bar-chart-track">
+                        <div
+                          class="bar-chart-fill"
+                          :style="{ width: `${cashFlowBarWidth(month.total_income_cents)}%`, backgroundColor: '#2e7d32' }"
+                        ></div>
+                      </div>
+                      <div class="bar-chart-track">
+                        <div
+                          class="bar-chart-fill"
+                          :style="{ width: `${cashFlowBarWidth(month.total_expenses_cents)}%`, backgroundColor: '#e53935' }"
+                        ></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </v-card-text>
+            </v-card>
+
+            <div class="report-sidebar">
+              <v-card variant="outlined" rounded="lg" class="chart-card payment-card">
+                <v-card-title class="panel-heading">
+                  <div class="text-h6 font-weight-bold">Settled vs Pending</div>
+                  <div class="panel-description text-caption text-medium-emphasis">Period realization breakdown.</div>
+                </v-card-title>
+                <v-card-text class="payment-content d-flex flex-column justify-center ga-3">
+                  <div class="d-flex justify-space-between text-body-2">
+                    <span class="text-medium-emphasis">Received Income</span>
+                    <strong class="text-success">{{ formatMoney(cashFlow.received_income_cents) }}</strong>
+                  </div>
+                  <div class="d-flex justify-space-between text-body-2">
+                    <span class="text-medium-emphasis">Pending Income</span>
+                    <strong>{{ formatMoney(cashFlow.pending_income_cents) }}</strong>
+                  </div>
+                  <v-divider></v-divider>
+                  <div class="d-flex justify-space-between text-body-2">
+                    <span class="text-medium-emphasis">Paid Expenses</span>
+                    <strong class="text-error">{{ formatMoney(cashFlow.paid_expenses_cents) }}</strong>
+                  </div>
+                  <div class="d-flex justify-space-between text-body-2">
+                    <span class="text-medium-emphasis">Pending Expenses</span>
+                    <strong>{{ formatMoney(cashFlow.pending_expenses_cents) }}</strong>
+                  </div>
+                </v-card-text>
+              </v-card>
+
+              <v-card variant="outlined" rounded="lg" class="insights-card">
+                <v-card-title class="panel-heading">
+                  <div class="text-h6 font-weight-bold">Key Insights</div>
+                </v-card-title>
+                <ul class="insight-list">
+                  <li v-for="insight in cashFlowInsights" :key="insight.title" class="insight-item">
+                    <v-icon :icon="insight.icon" size="20" color="grey" aria-hidden="true"></v-icon>
+                    <div>
+                      <div class="insight-title">{{ insight.title }}</div>
+                      <div class="insight-value text-medium-emphasis">{{ insight.value }}</div>
+                    </div>
+                  </li>
+                </ul>
+              </v-card>
+            </div>
+          </div>
+        </template>
+
+        <!-- EXPENSES / INCOME VIEW -->
+        <template v-else>
+          <div class="summary-grid">
+            <div v-for="summary in summaryCards" :key="summary.title">
+              <v-card :color="summary.color" variant="tonal" class="summary-card fill-height">
+                <div class="d-flex align-start justify-space-between">
+                  <div>
+                    <div class="text-caption text-uppercase font-weight-medium">{{ summary.title }}</div>
+                    <div class="summary-value font-weight-bold">{{ summary.value }}</div>
+                    <div class="summary-caption text-caption text-medium-emphasis">{{ summary.caption }}</div>
+                  </div>
+                  <v-avatar class="summary-icon" :color="summary.color" variant="tonal" size="36">
+                    <v-icon :icon="summary.icon"></v-icon>
+                  </v-avatar>
+                </div>
+              </v-card>
+            </div>
+          </div>
+
+          <v-alert
+            v-if="!loading && report.transaction_count === 0"
+            type="info"
+            variant="tonal"
+          >
+            {{ isIncomeMode ? 'No active income was found in this period.' : 'No active expenses were found in this period.' }}
+          </v-alert>
+
+          <div v-else class="report-charts">
+            <v-card variant="outlined" rounded="lg" class="chart-card distribution-card">
+              <v-card-title class="panel-heading d-flex flex-wrap align-center justify-space-between ga-2">
+                <div>
+                  <div class="text-h6 font-weight-bold">
+                    {{ isIncomeMode ? 'Income Distribution' : 'Spending Distribution' }}
+                  </div>
+                  <div class="panel-description text-caption text-medium-emphasis">
+                    {{ isIncomeMode ? 'Ranked from the largest income source to the smallest.' : 'Ranked from the largest expense to the smallest.' }}
                   </div>
                 </div>
                 <v-chip size="small" color="primary" variant="tonal">
@@ -135,10 +284,10 @@
                   A transaction with multiple tags appears in every matching tag, so tag shares are not additive.
                 </v-alert>
 
-                <div class="bar-chart" role="img" :aria-label="`Expenses grouped by ${selectedDimensionTitle}`">
+                <div class="bar-chart" role="img" :aria-label="`${isIncomeMode ? 'Income' : 'Expenses'} grouped by ${selectedDimensionTitle}`">
                   <div
                     v-for="(group, index) in chartGroups"
-                    :key="group.name.toLowerCase()"
+                    :key="group.isOther ? '__other__' : group.name.toLowerCase()"
                     class="bar-chart-row"
                   >
                     <div class="d-flex align-center justify-space-between ga-3 mb-1">
@@ -155,7 +304,7 @@
                         class="bar-chart-fill"
                         :style="{
                           width: `${chartBarWidth(group)}%`,
-                          backgroundColor: chartColors[index % chartColors.length],
+                          backgroundColor: group.isOther ? '#78909c' : chartColors[index % chartColors.length],
                         }"
                       ></div>
                     </div>
@@ -163,71 +312,117 @@
                 </div>
               </v-card-text>
             </v-card>
-          <div class="report-sidebar">
-            <v-card variant="outlined" rounded="lg" class="chart-card payment-card">
-              <v-card-title class="panel-heading">
-                <div class="text-h6 font-weight-bold">Payment Status</div>
-                <div class="panel-description text-caption text-medium-emphasis">Paid versus pending expenses.</div>
-              </v-card-title>
-              <v-card-text class="payment-content">
-                <div class="payment-chart-layout">
-                  <div class="donut-chart" :style="donutStyle" role="img" :aria-label="paymentChartLabel">
-                    <div class="donut-center">
-                      <div class="donut-value font-weight-bold">{{ formatPercentage(paidPercentage) }}</div>
-                      <div class="text-caption text-medium-emphasis">Paid</div>
-                    </div>
-                  </div>
 
-                  <div class="payment-legend">
-                    <div class="legend-row">
-                      <span class="legend-dot legend-dot-paid"></span>
-                      <div>
-                        <div class="text-caption text-medium-emphasis">Paid</div>
-                        <div class="font-weight-bold">{{ formatMoney(report.paid_expenses_cents) }}</div>
+            <div class="report-sidebar">
+              <v-card variant="outlined" rounded="lg" class="chart-card payment-card">
+                <v-card-title class="panel-heading">
+                  <div class="text-h6 font-weight-bold">{{ isIncomeMode ? 'Receipt Status' : 'Payment Status' }}</div>
+                  <div class="panel-description text-caption text-medium-emphasis">
+                    {{ isIncomeMode ? 'Received versus pending income.' : 'Paid versus pending expenses.' }}
+                  </div>
+                </v-card-title>
+                <v-card-text class="payment-content">
+                  <div class="payment-chart-layout">
+                    <div class="donut-chart" :style="donutStyle" role="img" :aria-label="paymentChartLabel">
+                      <div class="donut-center">
+                        <div class="donut-value font-weight-bold">{{ formatPercentage(paidPercentage) }}</div>
+                        <div class="text-caption text-medium-emphasis">{{ settledLabel }}</div>
                       </div>
                     </div>
-                    <div class="legend-row">
-                      <span class="legend-dot legend-dot-pending"></span>
-                      <div>
-                        <div class="text-caption text-medium-emphasis">Pending</div>
-                        <div class="font-weight-bold">{{ formatMoney(report.pending_expenses_cents) }}</div>
+
+                    <div class="payment-legend">
+                      <div class="legend-row">
+                        <span class="legend-dot legend-dot-paid"></span>
+                        <div>
+                          <div class="text-caption text-medium-emphasis">{{ settledLabel }}</div>
+                          <div class="font-weight-bold">{{ formatMoney(report.paid_expenses_cents) }}</div>
+                        </div>
+                      </div>
+                      <div class="legend-row">
+                        <span class="legend-dot legend-dot-pending"></span>
+                        <div>
+                          <div class="text-caption text-medium-emphasis">Pending</div>
+                          <div class="font-weight-bold">{{ formatMoney(report.pending_expenses_cents) }}</div>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              </v-card-text>
-            </v-card>
+                </v-card-text>
+              </v-card>
 
-            <v-card variant="outlined" rounded="lg" class="insights-card">
-              <v-card-title class="panel-heading">
-                <div class="text-h6 font-weight-bold">Key Insights</div>
-              </v-card-title>
-              <ul class="insight-list">
-                <li
-                  v-for="insight in insightItems"
-                  :key="insight.title"
-                  class="insight-item"
-                >
-                  <v-icon :icon="insight.icon" size="20" color="grey" aria-hidden="true"></v-icon>
-                  <div>
-                    <div class="insight-title">{{ insight.title }}</div>
-                    <div class="insight-value text-medium-emphasis">{{ insight.value }}</div>
-                  </div>
-                </li>
-              </ul>
-            </v-card>
+              <v-card variant="outlined" rounded="lg" class="insights-card">
+                <v-card-title class="panel-heading">
+                  <div class="text-h6 font-weight-bold">Key Insights</div>
+                </v-card-title>
+                <ul class="insight-list">
+                  <li
+                    v-for="insight in insightItems"
+                    :key="insight.title"
+                    class="insight-item"
+                  >
+                    <v-icon :icon="insight.icon" size="20" color="grey" aria-hidden="true"></v-icon>
+                    <div>
+                      <div class="insight-title">{{ insight.title }}</div>
+                      <div class="insight-value text-medium-emphasis">{{ insight.value }}</div>
+                    </div>
+                  </li>
+                </ul>
+              </v-card>
+            </div>
           </div>
-        </div>
+        </template>
       </v-card-text>
       </section>
 
-      <div v-if="report.transaction_count > 0" class="report-details">
+      <!-- DETAILED BREAKDOWN: CASH FLOW -->
+      <div v-if="reportMode === 'cashflow' && cashFlow.months.length > 0 && (cashFlow.total_income_cents > 0 || cashFlow.total_expenses_cents > 0)" class="report-details">
+        <v-card variant="outlined" rounded="lg">
+          <v-card-title class="d-flex flex-wrap align-center justify-space-between ga-2 px-4 pt-4">
+            <div>
+              <div class="text-h6 font-weight-bold">Monthly Cash Flow Breakdown</div>
+              <div class="text-caption text-medium-emphasis">
+                Exact income, expenses, actual balance, and expected balance for each month.
+              </div>
+            </div>
+          </v-card-title>
+
+          <div class="report-table mt-2">
+            <v-table hover>
+              <thead>
+                <tr>
+                  <th>Month</th>
+                  <th class="text-right">Income</th>
+                  <th class="text-right">Expenses</th>
+                  <th class="text-right">Actual Balance</th>
+                  <th class="text-right">Expected Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="month in cashFlow.months" :key="month.month">
+                  <td class="font-weight-medium">{{ formatMonthLabel(month.month) }}</td>
+                  <td class="text-right text-success">{{ formatMoney(month.total_income_cents) }}</td>
+                  <td class="text-right text-error">{{ formatMoney(month.total_expenses_cents) }}</td>
+                  <td class="text-right" :class="month.actual_balance_cents >= 0 ? 'text-success' : 'text-error'">
+                    {{ formatMoney(month.actual_balance_cents) }}
+                  </td>
+                  <td class="text-right font-weight-bold" :class="month.expected_balance_cents >= 0 ? 'text-success' : 'text-error'">
+                    {{ formatMoney(month.expected_balance_cents) }}
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
+          </div>
+        </v-card>
+      </div>
+
+      <!-- DETAILED BREAKDOWN: EXPENSES / INCOME -->
+      <div v-else-if="reportMode !== 'cashflow' && report.transaction_count > 0" class="report-details">
         <v-card variant="outlined" rounded="lg">
           <v-card-title class="d-flex flex-wrap align-center justify-space-between ga-2 px-4 pt-4">
             <div>
               <div class="text-h6 font-weight-bold">Detailed Breakdown</div>
               <div class="text-caption text-medium-emphasis">
-                Exact paid, pending, total, and share values for each {{ selectedDimensionTitle.toLowerCase() }}.
+                Exact {{ settledLabel.toLowerCase() }}, pending, total, and share values for each {{ selectedDimensionTitle.toLowerCase() }}.
               </div>
             </div>
           </v-card-title>
@@ -238,7 +433,7 @@
                 <tr>
                   <th>{{ selectedDimensionTitle }}</th>
                   <th class="text-right">Transactions</th>
-                  <th class="text-right">Paid</th>
+                  <th class="text-right">{{ settledLabel }}</th>
                   <th class="text-right">Pending</th>
                   <th class="text-right">Total</th>
                   <th style="min-width: 150px;">Share</th>
@@ -273,7 +468,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { GetSpendingReport } from '../../wailsjs/go/main/App';
+import { GetCashFlowReport, GetIncomeReport, GetSpendingReport } from '../../wailsjs/go/main/App';
 import { formatCurrencyFromCents } from '../utils/currency';
 
 const props = defineProps({
@@ -295,12 +490,28 @@ const dimensions = [
 ];
 
 const currentRange = monthRange(new Date());
+const reportMode = ref('expenses');
 const startDate = ref(currentRange.startDate);
 const endDate = ref(currentRange.endDate);
 const selectedDimension = ref('by_category');
 const loading = ref(false);
 const errorMessage = ref('');
 const report = ref(emptyReport(currentRange.startDate, currentRange.endDate));
+const cashFlow = ref(emptyCashFlow(currentRange.startDate, currentRange.endDate));
+let reportRequestId = 0;
+
+const isIncomeMode = computed(() => reportMode.value === 'income');
+const settledLabel = computed(() => (isIncomeMode.value ? 'Received' : 'Paid'));
+const headerTitle = computed(() => {
+  if (reportMode.value === 'income') return 'Income Overview';
+  if (reportMode.value === 'cashflow') return 'Cash Flow & Monthly Trend';
+  return 'Spending Overview';
+});
+const headerDescription = computed(() => {
+  if (reportMode.value === 'income') return 'Track where your income came from and how much has been received.';
+  if (reportMode.value === 'cashflow') return 'Compare income, expenses, and net balances month by month.';
+  return 'Understand how much you spent and which expenses had the greatest impact.';
+});
 
 const hasValidRange = computed(() => (
   /^\d{4}-\d{2}-\d{2}$/.test(startDate.value)
@@ -324,7 +535,33 @@ const chartColors = [
   '#fb8c00',
 ];
 
-const chartGroups = computed(() => selectedGroups.value.slice(0, 8));
+const chartGroups = computed(() => {
+  const groups = selectedGroups.value;
+  if (groups.length <= 8) return groups;
+  if (selectedDimension.value === 'by_tag') return groups.slice(0, 8);
+
+  const top = groups.slice(0, 7);
+  const rest = groups.slice(7);
+  const other = rest.reduce((acc, item) => ({
+    name: `Other (${rest.length})`,
+    total_amount_cents: acc.total_amount_cents + (Number(item.total_amount_cents) || 0),
+    paid_amount_cents: acc.paid_amount_cents + (Number(item.paid_amount_cents) || 0),
+    pending_amount_cents: acc.pending_amount_cents + (Number(item.pending_amount_cents) || 0),
+    transaction_count: acc.transaction_count + (Number(item.transaction_count) || 0),
+    percentage_of_expenses: acc.percentage_of_expenses + (Number(item.percentage_of_expenses) || 0),
+    isOther: true,
+  }), {
+    name: `Other (${rest.length})`,
+    total_amount_cents: 0,
+    paid_amount_cents: 0,
+    pending_amount_cents: 0,
+    transaction_count: 0,
+    percentage_of_expenses: 0,
+    isOther: true,
+  });
+  return [...top, other];
+});
+
 const largestGroup = computed(() => selectedGroups.value[0] || null);
 const totalExpenses = computed(() => Number(report.value.total_expenses_cents) || 0);
 const paidPercentage = computed(() => (
@@ -352,14 +589,14 @@ const donutStyle = computed(() => {
   };
 });
 const paymentChartLabel = computed(() => (
-  `${formatPercentage(paidPercentage.value)} paid and ${formatPercentage(pendingPercentage.value)} pending`
+  `${formatPercentage(paidPercentage.value)} ${settledLabel.value.toLowerCase()} and ${formatPercentage(pendingPercentage.value)} pending`
 ));
 const insightItems = computed(() => [
   {
     title: `Largest ${selectedDimensionTitle.value}`,
     value: largestGroup.value
       ? `${largestGroup.value.name} · ${formatMoney(largestGroup.value.total_amount_cents)}`
-      : 'No expense data',
+      : (isIncomeMode.value ? 'No income data' : 'No expense data'),
     icon: 'mdi-chart-timeline-variant-shimmer',
   },
   {
@@ -368,42 +605,108 @@ const insightItems = computed(() => [
     icon: 'mdi-calculator-variant-outline',
   },
   {
-    title: 'Payment Completion',
-    value: `${formatPercentage(paidPercentage.value)} of expenses paid`,
+    title: isIncomeMode.value ? 'Receipt Completion' : 'Payment Completion',
+    value: `${formatPercentage(paidPercentage.value)} of ${isIncomeMode.value ? 'income received' : 'expenses paid'}`,
     icon: 'mdi-check-circle-outline',
   },
 ]);
 
 const summaryCards = computed(() => [
   {
-    title: 'Total Expenses',
+    title: isIncomeMode.value ? 'Total Income' : 'Total Expenses',
     value: formatMoney(report.value.total_expenses_cents),
-    color: 'error',
-    icon: 'mdi-cash-minus',
-    caption: 'Paid and pending expenses',
+    color: isIncomeMode.value ? 'success' : 'error',
+    icon: isIncomeMode.value ? 'mdi-cash-plus' : 'mdi-cash-minus',
+    caption: isIncomeMode.value ? 'Received and pending income' : 'Paid and pending expenses',
   },
   {
-    title: 'Paid',
+    title: settledLabel.value,
     value: formatMoney(report.value.paid_expenses_cents),
     color: 'success',
     icon: 'mdi-check-circle-outline',
-    caption: `${formatPercentage(paidPercentage.value)} of total expenses`,
+    caption: `${formatPercentage(paidPercentage.value)} of total`,
   },
   {
     title: 'Pending',
     value: formatMoney(report.value.pending_expenses_cents),
     color: 'warning',
     icon: 'mdi-clock-alert-outline',
-    caption: `${formatPercentage(pendingPercentage.value)} of total expenses`,
+    caption: `${formatPercentage(pendingPercentage.value)} of total`,
   },
   {
     title: 'Transactions',
     value: String(report.value.transaction_count || 0),
     color: 'primary',
     icon: 'mdi-receipt-text-outline',
-    caption: 'Active expenses in this period',
+    caption: isIncomeMode.value ? 'Active income entries in this period' : 'Active expenses in this period',
   },
 ]);
+
+const cashFlowSummaryCards = computed(() => [
+  {
+    title: 'Total Income',
+    value: formatMoney(cashFlow.value.total_income_cents),
+    color: 'success',
+    icon: 'mdi-cash-plus',
+    caption: `Received: ${formatMoney(cashFlow.value.received_income_cents)}`,
+  },
+  {
+    title: 'Total Expenses',
+    value: formatMoney(cashFlow.value.total_expenses_cents),
+    color: 'error',
+    icon: 'mdi-cash-minus',
+    caption: `Paid: ${formatMoney(cashFlow.value.paid_expenses_cents)}`,
+  },
+  {
+    title: 'Expected Balance',
+    value: formatMoney(cashFlow.value.expected_balance_cents),
+    color: cashFlow.value.expected_balance_cents >= 0 ? 'primary' : 'error',
+    icon: 'mdi-scale-balance',
+    caption: `Actual: ${formatMoney(cashFlow.value.actual_balance_cents)}`,
+  },
+  {
+    title: 'Savings Rate',
+    value: cashFlow.value.has_income ? formatPercentage(cashFlow.value.savings_rate) : 'N/A',
+    color: 'surface-variant',
+    icon: 'mdi-piggy-bank-outline',
+    caption: 'Expected net / total income',
+  },
+]);
+
+const cashFlowInsights = computed(() => {
+  const months = cashFlow.value.months || [];
+  if (!months.length) {
+    return [
+      { title: 'Best Month', value: 'No data', icon: 'mdi-trending-up' },
+      { title: 'Highest Expense Month', value: 'No data', icon: 'mdi-trending-down' },
+      { title: 'Average Monthly Net', value: formatMoney(0), icon: 'mdi-calculator-variant-outline' },
+    ];
+  }
+  const bestMonth = months.reduce((best, item) => (
+    item.expected_balance_cents > best.expected_balance_cents ? item : best
+  ), months[0]);
+  const highestExpense = months.reduce((highest, item) => (
+    item.total_expenses_cents > highest.total_expenses_cents ? item : highest
+  ), months[0]);
+  const averageNet = Math.round(cashFlow.value.expected_balance_cents / months.length);
+  return [
+    {
+      title: 'Best Month',
+      value: `${formatMonthLabel(bestMonth.month)} · ${formatSignedMoney(bestMonth.expected_balance_cents)}`,
+      icon: 'mdi-trending-up',
+    },
+    {
+      title: 'Highest Expense Month',
+      value: `${formatMonthLabel(highestExpense.month)} · ${formatMoney(highestExpense.total_expenses_cents)}`,
+      icon: 'mdi-trending-down',
+    },
+    {
+      title: 'Average Monthly Net',
+      value: formatSignedMoney(averageNet),
+      icon: 'mdi-calculator-variant-outline',
+    },
+  ];
+});
 
 function emptyReport(rangeStart, rangeEnd) {
   return {
@@ -420,6 +723,24 @@ function emptyReport(rangeStart, rangeEnd) {
   };
 }
 
+function emptyCashFlow(rangeStart, rangeEnd) {
+  return {
+    start_date: rangeStart,
+    end_date: rangeEnd,
+    total_income_cents: 0,
+    received_income_cents: 0,
+    pending_income_cents: 0,
+    total_expenses_cents: 0,
+    paid_expenses_cents: 0,
+    pending_expenses_cents: 0,
+    actual_balance_cents: 0,
+    expected_balance_cents: 0,
+    savings_rate: 0,
+    has_income: false,
+    months: [],
+  };
+}
+
 function formatDate(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -433,8 +754,19 @@ function monthRange(date) {
   return { startDate: formatDate(start), endDate: formatDate(end) };
 }
 
+function formatMonthLabel(yearMonth) {
+  const [year, month] = String(yearMonth || '').split('-').map(Number);
+  if (!year || !month) return yearMonth;
+  return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(year, month - 1, 1));
+}
+
 function formatMoney(valueCents) {
   return formatCurrencyFromCents(valueCents, props.currencyCode);
+}
+
+function formatSignedMoney(valueCents) {
+  const numeric = Number(valueCents) || 0;
+  return numeric > 0 ? `+${formatMoney(numeric)}` : formatMoney(numeric);
 }
 
 function formatPercentage(value) {
@@ -449,23 +781,53 @@ function chartBarWidth(group) {
   return Math.max((Number(group.total_amount_cents) || 0) / maximum * 100, 2);
 }
 
+function cashFlowBarWidth(amountCents) {
+  const numeric = Number(amountCents) || 0;
+  if (numeric <= 0) return 0;
+  const maximum = Math.max(
+    ...cashFlow.value.months.flatMap(month => [
+      Number(month.total_income_cents) || 0,
+      Number(month.total_expenses_cents) || 0,
+    ]),
+    1,
+  );
+  return Math.max(numeric / maximum * 100, 2);
+}
+
 async function loadReport() {
   if (!hasValidRange.value) {
     errorMessage.value = 'Choose a valid date range.';
     return;
   }
 
+  const requestId = ++reportRequestId;
   loading.value = true;
   errorMessage.value = '';
   try {
-    report.value = await GetSpendingReport(startDate.value, endDate.value)
-      || emptyReport(startDate.value, endDate.value);
+    if (reportMode.value === 'cashflow') {
+      const result = await GetCashFlowReport(startDate.value, endDate.value);
+      if (requestId !== reportRequestId) return;
+      cashFlow.value = result || emptyCashFlow(startDate.value, endDate.value);
+    } else if (reportMode.value === 'income') {
+      const result = await GetIncomeReport(startDate.value, endDate.value);
+      if (requestId !== reportRequestId) return;
+      report.value = result || emptyReport(startDate.value, endDate.value);
+    } else {
+      const result = await GetSpendingReport(startDate.value, endDate.value);
+      if (requestId !== reportRequestId) return;
+      report.value = result || emptyReport(startDate.value, endDate.value);
+    }
   } catch (error) {
-    console.error('Failed to load spending report:', error);
-    report.value = emptyReport(startDate.value, endDate.value);
-    errorMessage.value = 'Could not load the spending report for this period.';
+    if (requestId !== reportRequestId) return;
+    console.error('Failed to load report:', error);
+    if (reportMode.value === 'cashflow') {
+      cashFlow.value = emptyCashFlow(startDate.value, endDate.value);
+    } else {
+      report.value = emptyReport(startDate.value, endDate.value);
+    }
+    errorMessage.value = 'Could not load the report for this period.';
   } finally {
-    loading.value = false;
+    if (requestId === reportRequestId) loading.value = false;
   }
 }
 
@@ -485,8 +847,18 @@ function goToCurrentMonth() {
   loadReport();
 }
 
+function selectRecentMonths(count) {
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth() - (count - 1), 1);
+  const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  startDate.value = formatDate(start);
+  endDate.value = formatDate(end);
+  loadReport();
+}
+
 onMounted(loadReport);
 watch(() => props.refreshKey, loadReport);
+watch(reportMode, loadReport);
 </script>
 
 <style scoped>
@@ -624,8 +996,15 @@ watch(() => props.refreshKey, loadReport);
   gap: 12px;
 }
 
-.bar-chart-row {
+.bar-chart-row,
+.cashflow-row {
   min-width: 0;
+}
+
+.cashflow-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .bar-chart-track {
@@ -635,9 +1014,13 @@ watch(() => props.refreshKey, loadReport);
   border-radius: 999px;
 }
 
+.cashflow-tracks .bar-chart-track {
+  height: 10px;
+}
+
 .bar-chart-fill {
   height: 100%;
-  min-width: 6px;
+  min-width: 0;
   border-radius: inherit;
   box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
   transition: width 300ms ease;
@@ -747,6 +1130,10 @@ watch(() => props.refreshKey, loadReport);
 
 .legend-dot-pending {
   background: #fb8c00;
+}
+
+.legend-dot-expense {
+  background: #e53935;
 }
 
 .report-table {

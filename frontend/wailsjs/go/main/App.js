@@ -42,6 +42,10 @@ export function GetBudgetSummaries(arg1) {
   return window['go']['main']['App']['GetBudgetSummaries'](arg1);
 }
 
+export function GetCashFlowReport(arg1, arg2) {
+  return window['go']['main']['App']['GetCashFlowReport'](arg1, arg2);
+}
+
 export function GetCategories() {
   return window['go']['main']['App']['GetCategories']();
 }
@@ -52,6 +56,10 @@ export function GetCurrencyCode() {
 
 export function GetFinancialMetrics(arg1, arg2) {
   return window['go']['main']['App']['GetFinancialMetrics'](arg1, arg2);
+}
+
+export function GetIncomeReport(arg1, arg2) {
+  return window['go']['main']['App']['GetIncomeReport'](arg1, arg2);
 }
 
 export function GetInstallmentPlans() {

@@ -10,7 +10,8 @@ type ReportGroup struct {
 	PercentageOfExpenses float64 `json:"percentage_of_expenses"`
 }
 
-// SpendingReport summarizes active expenses for an inclusive date range.
+// SpendingReport summarizes active transactions of one type (expenses or income)
+// for an inclusive date range.
 type SpendingReport struct {
 	StartDate            string        `json:"start_date"`
 	EndDate              string        `json:"end_date"`
@@ -22,4 +23,34 @@ type SpendingReport struct {
 	BySubcategory        []ReportGroup `json:"by_subcategory"`
 	ByPaymentMethod      []ReportGroup `json:"by_payment_method"`
 	ByTag                []ReportGroup `json:"by_tag"`
+}
+
+// MonthlyCashFlow summarizes active income, expenses, and balances for one calendar month.
+type MonthlyCashFlow struct {
+	Month                string `json:"month"`
+	TotalIncomeCents     int64  `json:"total_income_cents"`
+	ReceivedIncomeCents  int64  `json:"received_income_cents"`
+	PendingIncomeCents   int64  `json:"pending_income_cents"`
+	TotalExpensesCents   int64  `json:"total_expenses_cents"`
+	PaidExpensesCents    int64  `json:"paid_expenses_cents"`
+	PendingExpensesCents int64  `json:"pending_expenses_cents"`
+	ActualBalanceCents   int64  `json:"actual_balance_cents"`
+	ExpectedBalanceCents int64  `json:"expected_balance_cents"`
+}
+
+// CashFlowReport compares active income and expenses across an inclusive date range and by month.
+type CashFlowReport struct {
+	StartDate            string            `json:"start_date"`
+	EndDate              string            `json:"end_date"`
+	TotalIncomeCents     int64             `json:"total_income_cents"`
+	ReceivedIncomeCents  int64             `json:"received_income_cents"`
+	PendingIncomeCents   int64             `json:"pending_income_cents"`
+	TotalExpensesCents   int64             `json:"total_expenses_cents"`
+	PaidExpensesCents    int64             `json:"paid_expenses_cents"`
+	PendingExpensesCents int64             `json:"pending_expenses_cents"`
+	ActualBalanceCents   int64             `json:"actual_balance_cents"`
+	ExpectedBalanceCents int64             `json:"expected_balance_cents"`
+	SavingsRate          float64           `json:"savings_rate"`
+	HasIncome            bool              `json:"has_income"`
+	Months               []MonthlyCashFlow `json:"months"`
 }
