@@ -189,6 +189,20 @@ func (a *App) UpdateFutureInstallment(transactionUUID, description, amount, date
 	}, time.Now())
 }
 
+func (a *App) UpdateFutureInstallments(planID, description, category, subcategory, paymentMethod, tags string) (int, error) {
+	if _, err := uuid.Parse(planID); err != nil {
+		return 0, fmt.Errorf("invalid installment plan UUID: %w", err)
+	}
+	return a.db.UpdateFutureInstallments(planID, description, category, subcategory, paymentMethod, tags, time.Now())
+}
+
+func (a *App) ArchiveRemainingInstallments(planID string) (int, error) {
+	if _, err := uuid.Parse(planID); err != nil {
+		return 0, fmt.Errorf("invalid installment plan UUID: %w", err)
+	}
+	return a.db.ArchiveRemainingInstallments(planID)
+}
+
 // UpdateTransaction updates an existing active transaction.
 func (a *App) UpdateTransaction(transactionUUID string, description string, amount string, date string, category string, subcategory string, paymentMethod string, installments string, tags string, isPaid bool) (string, error) {
 	parsedUUID, err := uuid.Parse(transactionUUID)

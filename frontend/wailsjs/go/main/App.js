@@ -14,6 +14,10 @@ export function AddSetting(arg1, arg2) {
   return window['go']['main']['App']['AddSetting'](arg1, arg2);
 }
 
+export function ArchiveRemainingInstallments(arg1) {
+  return window['go']['main']['App']['ArchiveRemainingInstallments'](arg1);
+}
+
 export function CreateBackup() {
   return window['go']['main']['App']['CreateBackup']();
 }
@@ -168,6 +172,10 @@ export function UpdateCategory(arg1, arg2, arg3) {
 
 export function UpdateFutureInstallment(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
   return window['go']['main']['App']['UpdateFutureInstallment'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+}
+
+export function UpdateFutureInstallments(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['UpdateFutureInstallments'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function UpdateRecurringSchedule(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {

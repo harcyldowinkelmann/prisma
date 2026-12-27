@@ -140,3 +140,116 @@ func TestUpdateFutureInstallmentProtectsStatusDateAndPlanHistory(t *testing.T) {
 		t.Fatalf("expected only editable details to change: %#v", stored)
 	}
 }
+
+func TestUpdateFutureInstallmentsUpdatesOnlyEligibleFutureInstallments(t *testing.T) {
+	repo := newTestRepository(t)
+	now := time.Date(2027, time.February, 15, 12, 0, 0, 0, time.UTC)
+
+	// 70001 cents / 7 creates unequal remainder splits so we can verify amounts are preserved.
+	if err := repo.SaveInstallmentTransactions(models.Transaction{
+		Description: "Laptop", AmountCents: 70001, Date: "2027-01-15", Category: "Fixed Expenses",
+	}, 7); err != nil {
+		t.Fatalf("save installment plan: %v", err)
+	}
+	plans, err := repo.GetInstallmentPlans()
+	if err != nil || len(plans) != 1 || len(plans[0].Installments) != 7 {
+		t.Fatalf("load fixture: %#v, %v", plans, err)
+	}
+	planID := plans[0].ID
+	rows := plans[0].Installments
+	if _, err := repo.db.Exec("UPDATE transactions SET is_paid = 1 WHERE uuid = ?;", rows[2].UUID); err != nil {
+		t.Fatalf("mark March paid: %v", err)
+	}
+	if _, err := repo.db.Exec("UPDATE transactions SET reconciled = 1 WHERE uuid = ?;", rows[3].UUID); err != nil {
+		t.Fatalf("mark April reconciled: %v", err)
+	}
+	if err := repo.SoftDeleteTransaction(rows[4].UUID.String()); err != nil {
+		t.Fatalf("archive May: %v", err)
+	}
+	rows[2].IsPaid = true
+	rows[3].Reconciled = true
+	rows[4].Active = false
+
+	if _, err := repo.UpdateFutureInstallments(planID, "   ", "Variable Expenses", "", "", "", now); err == nil {
+		t.Fatal("expected empty description to fail")
+	}
+	if _, err := repo.UpdateFutureInstallments(planID, "Work Laptop", "Unknown", "", "", "", now); err == nil {
+		t.Fatal("expected unknown category to fail")
+	}
+
+	updated, err := repo.UpdateFutureInstallments(planID, " Work Laptop ", "Variable Expenses", "Devices", "Credit Card", "work, hardware", now)
+	if err != nil || updated != 2 {
+		t.Fatalf("expected 2 future installments updated, got %d, %v", updated, err)
+	}
+
+	reloaded, err := repo.GetInstallmentPlans()
+	if err != nil || len(reloaded) != 1 {
+		t.Fatalf("reload plans: %#v, %v", reloaded, err)
+	}
+	if !slices.Equal(reloaded[0].Installments[:5], rows[:5]) {
+		t.Fatalf("bulk edit altered protected installments: %#v", reloaded[0].Installments[:5])
+	}
+	for _, index := range []int{5, 6} {
+		got := reloaded[0].Installments[index]
+		want := rows[index]
+		want.Description = "Work Laptop"
+		want.Category = "Variable Expenses"
+		want.Subcategory = "Devices"
+		want.PaymentMethod = "Credit Card"
+		want.Tags = "work, hardware"
+		if got != want {
+			t.Fatalf("installment %d mismatch: got %#v, want %#v", index+1, got, want)
+		}
+	}
+}
+
+func TestArchiveRemainingInstallmentsProtectsPaidAndReconciled(t *testing.T) {
+	repo := newTestRepository(t)
+	if err := repo.SaveInstallmentTransactions(models.Transaction{
+		Description: "Camera", AmountCents: 60000, Date: "2027-01-15", Category: "Fixed Expenses",
+	}, 6); err != nil {
+		t.Fatalf("save installment plan: %v", err)
+	}
+	plans, err := repo.GetInstallmentPlans()
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("load fixture: %#v, %v", plans, err)
+	}
+	planID := plans[0].ID
+	rows := plans[0].Installments
+
+	// Row 0: paid, Row 1: reconciled, Row 2: already archived, Rows 3..5: active pending unreconciled.
+	if err := repo.SetTransactionPaid(rows[0].UUID.String(), true); err != nil {
+		t.Fatalf("mark row 0 paid: %v", err)
+	}
+	if err := repo.SetTransactionReconciled(rows[1].UUID.String(), true); err != nil {
+		t.Fatalf("mark row 1 reconciled: %v", err)
+	}
+	if err := repo.SoftDeleteTransaction(rows[2].UUID.String()); err != nil {
+		t.Fatalf("archive row 2: %v", err)
+	}
+
+	archivedCount, err := repo.ArchiveRemainingInstallments(planID)
+	if err != nil || archivedCount != 3 {
+		t.Fatalf("expected 3 remaining installments archived, got %d, %v", archivedCount, err)
+	}
+
+	reloaded, err := repo.GetInstallmentPlans()
+	if err != nil || len(reloaded) != 1 || len(reloaded[0].Installments) != 6 {
+		t.Fatalf("reload plans: %#v, %v", reloaded, err)
+	}
+	if !reloaded[0].Installments[0].Active || !reloaded[0].Installments[0].IsPaid {
+		t.Fatalf("expected paid installment to remain active: %#v", reloaded[0].Installments[0])
+	}
+	if !reloaded[0].Installments[1].Active || !reloaded[0].Installments[1].Reconciled {
+		t.Fatalf("expected reconciled installment to remain active: %#v", reloaded[0].Installments[1])
+	}
+	for index := 2; index < 6; index++ {
+		if reloaded[0].Installments[index].Active {
+			t.Fatalf("expected installment %d to be archived: %#v", index+1, reloaded[0].Installments[index])
+		}
+	}
+
+	if _, err := repo.ArchiveRemainingInstallments(planID); err == nil {
+		t.Fatal("expected archiving again when none remain to fail")
+	}
+}

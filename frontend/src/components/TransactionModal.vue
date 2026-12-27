@@ -236,7 +236,7 @@ const form = reactive({
 const isEditing = computed(() => Boolean(props.transaction?.id));
 const currencySymbol = computed(() => getCurrencySymbol(props.currencyCode));
 const amountLabel = computed(() => `Amount (${props.currencyCode})`);
-const installmentOptions = Array.from({ length: 60 }, (_, index) => ({
+const installmentOptions = Array.from({ length: 120 }, (_, index) => ({
   title: index === 0 ? 'Single transaction' : `${index + 1} monthly installments`,
   value: index + 1,
 }));

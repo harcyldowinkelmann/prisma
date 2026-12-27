@@ -86,3 +86,71 @@ func (r *Repository) UpdateFutureInstallment(installment models.Transaction, now
 	}
 	return nil
 }
+
+// UpdateFutureInstallments applies shared metadata changes to all future active,
+// pending, unreconciled installments of a plan without changing amounts, dates, or statuses.
+func (r *Repository) UpdateFutureInstallments(planID, description, category, subcategory, paymentMethod, tags string, now time.Time) (int, error) {
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return 0, fmt.Errorf("installment plan ID is required")
+	}
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return 0, fmt.Errorf("installment description is required")
+	}
+	category = strings.TrimSpace(category)
+	subcategory = strings.TrimSpace(subcategory)
+	paymentMethod = strings.TrimSpace(paymentMethod)
+	tags = strings.TrimSpace(tags)
+	today := now.Format("2006-01-02")
+
+	result, err := r.db.Exec(`
+		UPDATE transactions
+		SET description = :description, category = :category,
+		    subcategory = :subcategory, payment_method = :payment_method,
+		    tags = :tags, notified_at = ''
+		WHERE installment_group = :plan_id
+		  AND active = 1 AND is_paid = 0 AND reconciled = 0 AND date > :today
+		  AND EXISTS (SELECT 1 FROM categories WHERE name = :category AND active = 1);
+	`, sql.Named("plan_id", planID), sql.Named("description", description),
+		sql.Named("category", category), sql.Named("subcategory", subcategory),
+		sql.Named("payment_method", paymentMethod), sql.Named("tags", tags),
+		sql.Named("today", today))
+	if err != nil {
+		return 0, fmt.Errorf("error updating future installments: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("error verifying updated installments: %w", err)
+	}
+	if rowsAffected == 0 {
+		return 0, fmt.Errorf("no editable future installments found, or the selected category is inactive")
+	}
+	return int(rowsAffected), nil
+}
+
+// ArchiveRemainingInstallments archives all active, pending, unreconciled installments of a plan,
+// keeping paid and reconciled installments untouched.
+func (r *Repository) ArchiveRemainingInstallments(planID string) (int, error) {
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return 0, fmt.Errorf("installment plan ID is required")
+	}
+	result, err := r.db.Exec(`
+		UPDATE transactions
+		SET active = 0
+		WHERE installment_group = ?
+		  AND active = 1 AND is_paid = 0 AND reconciled = 0;
+	`, planID)
+	if err != nil {
+		return 0, fmt.Errorf("error archiving remaining installments: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("error verifying archived installments: %w", err)
+	}
+	if rowsAffected == 0 {
+		return 0, fmt.Errorf("no active pending unreconciled installments found to archive")
+	}
+	return int(rowsAffected), nil
+}

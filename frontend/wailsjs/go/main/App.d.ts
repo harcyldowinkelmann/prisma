@@ -8,6 +8,8 @@ export function AddRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:st
 
 export function AddSetting(arg1:string,arg2:string):Promise<void>;
 
+export function ArchiveRemainingInstallments(arg1:string):Promise<number>;
+
 export function CreateBackup():Promise<string>;
 
 export function DeleteBudget(arg1:string,arg2:string):Promise<void>;
@@ -85,6 +87,8 @@ export function StopRecurringSchedule(arg1:string):Promise<void>;
 export function UpdateCategory(arg1:string,arg2:string,arg3:number):Promise<void>;
 
 export function UpdateFutureInstallment(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string):Promise<void>;
+
+export function UpdateFutureInstallments(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<number>;
 
 export function UpdateRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:string,arg10:string,arg11:boolean):Promise<void>;
 
