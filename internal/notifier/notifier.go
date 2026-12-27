@@ -22,6 +22,11 @@ type notificationRepository interface {
 	MarkAsNotified(uuid string, date string) error
 }
 
+// IsSupported reports whether desktop notifications are supported on the current operating system.
+func IsSupported() bool {
+	return newNotificationSender() != nil
+}
+
 // StartBackgroundNotifier checks for unpaid expenses until the application context is canceled.
 // The returned channel is closed after the background worker has stopped.
 func StartBackgroundNotifier(ctx context.Context, repo *database.Repository) <-chan struct{} {
@@ -37,6 +42,9 @@ func StartBackgroundNotifier(ctx context.Context, repo *database.Repository) <-c
 }
 
 func runBackgroundNotifier(ctx context.Context, repo notificationRepository, sender notificationSender, interval time.Duration) <-chan struct{} {
+	if interval <= 0 {
+		interval = notificationCheckInterval
+	}
 	done := make(chan struct{})
 
 	go func() {
@@ -51,7 +59,7 @@ func runBackgroundNotifier(ctx context.Context, repo notificationRepository, sen
 
 		checkAndNotify(repo, sender, time.Now().Format("2006-01-02"))
 
-		ticker := time.NewTicker(notificationCheckInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
 		for {

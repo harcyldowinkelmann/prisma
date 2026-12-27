@@ -28,6 +28,8 @@ export function GetInstallmentPlans():Promise<Array<models.InstallmentPlan>>;
 
 export function GetNotificationsEnabled():Promise<boolean>;
 
+export function GetNotificationsSupported():Promise<boolean>;
+
 export function GetRecurringSchedules():Promise<Array<models.RecurringSchedule>>;
 
 export function GetSettings(arg1:string):Promise<Array<models.SettingItem>>;

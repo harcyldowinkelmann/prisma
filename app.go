@@ -349,6 +349,11 @@ func (a *App) GetNotificationsEnabled() (bool, error) {
 	return a.db.GetNotificationsEnabled()
 }
 
+// GetNotificationsSupported reports whether desktop notifications are supported on this OS.
+func (a *App) GetNotificationsSupported() bool {
+	return notifier.IsSupported()
+}
+
 // SetNotificationsEnabled persists the payment reminder preference.
 func (a *App) SetNotificationsEnabled(enabled bool) error {
 	return a.db.SetNotificationsEnabled(enabled)

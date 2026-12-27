@@ -54,6 +54,10 @@ export function GetNotificationsEnabled() {
   return window['go']['main']['App']['GetNotificationsEnabled']();
 }
 
+export function GetNotificationsSupported() {
+  return window['go']['main']['App']['GetNotificationsSupported']();
+}
+
 export function GetRecurringSchedules() {
   return window['go']['main']['App']['GetRecurringSchedules']();
 }

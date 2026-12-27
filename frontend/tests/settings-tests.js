@@ -14,6 +14,9 @@ try {
   ];
   const emitted = [];
   const props = reactive({ categoryRefreshKey: 0 });
+  let notificationsSupported = true;
+  let notificationsEnabled = true;
+  const notificationWrites = [];
 
   const settings = scope.run(() => setupComponent('../src/components/Settings.vue', {
     confirm: () => true,
@@ -42,6 +45,12 @@ try {
     },
     RestoreSetting: async (_table, id) => {
       subcategories.find(item => item.uuid === id).active = true;
+    },
+    GetNotificationsEnabled: async () => notificationsEnabled,
+    GetNotificationsSupported: async () => notificationsSupported,
+    SetNotificationsEnabled: async value => {
+      notificationsEnabled = value;
+      notificationWrites.push(value);
     },
   }, props, event => emitted.push(event)));
 
@@ -94,8 +103,24 @@ try {
   assert.equal(settings.feedback.color, 'success');
   assert.match(settings.feedback.message, /transactions and recurring rules were updated/);
   assert.deepEqual(emitted.slice(-2), ['settings-changed', 'settings-changed']);
+
+  // Notifications tab loads support status and blocks toggles on unsupported OSes.
+  settings.activeTab.value = 'notifications';
+  await settings.loadData();
+  assert.equal(settings.notificationsSupported.value, true);
+  assert.equal(settings.notificationsEnabled.value, true);
+  await settings.saveNotificationsEnabled(false);
+  assert.equal(settings.notificationsEnabled.value, false);
+  assert.deepEqual(notificationWrites, [false]);
+
+  notificationsSupported = false;
+  await settings.loadData();
+  assert.equal(settings.notificationsSupported.value, false);
+  await settings.saveNotificationsEnabled(true);
+  assert.equal(settings.notificationsEnabled.value, false);
+  assert.deepEqual(notificationWrites, [false]);
 } finally {
   scope.stop();
 }
 
-console.log('Settings tests passed: archived items can be restored, renames refresh other views, and errors are reported.');
+console.log('Settings tests passed: archived items can be restored, renames refresh other views, notifications support is respected, and errors are reported.');

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"prisma/internal/models"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,21 +12,27 @@ import (
 )
 
 type fakeNotificationRepository struct {
+	mu           sync.Mutex
 	enabled      bool
 	settingsErr  error
 	pending      []models.Transaction
 	pendingErr   error
 	pendingCalls int
+	onQuery      func(calls int)
 	marked       []string
 	currencyCode string
 	currencyErr  error
 }
 
 func (r *fakeNotificationRepository) GetNotificationsEnabled() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.enabled, r.settingsErr
 }
 
 func (r *fakeNotificationRepository) GetCurrencyCode() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.currencyCode == "" {
 		return "USD", r.currencyErr
 	}
@@ -33,11 +40,22 @@ func (r *fakeNotificationRepository) GetCurrencyCode() (string, error) {
 }
 
 func (r *fakeNotificationRepository) GetPendingNotifications(string) ([]models.Transaction, error) {
+	r.mu.Lock()
 	r.pendingCalls++
-	return r.pending, r.pendingErr
+	calls := r.pendingCalls
+	pending := r.pending
+	pendingErr := r.pendingErr
+	onQuery := r.onQuery
+	r.mu.Unlock()
+	if onQuery != nil {
+		onQuery(calls)
+	}
+	return pending, pendingErr
 }
 
 func (r *fakeNotificationRepository) MarkAsNotified(id string, date string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.marked = append(r.marked, id+"@"+date)
 	return nil
 }
@@ -159,5 +177,70 @@ func TestRunBackgroundNotifierStopsWhenContextIsCanceled(t *testing.T) {
 	}
 	if repo.pendingCalls != 0 {
 		t.Fatalf("expected no database work after cancellation, got %d queries", repo.pendingCalls)
+	}
+}
+
+func TestRunBackgroundNotifierUsesProvidedInterval(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	secondTick := make(chan struct{})
+	var notifyOnce sync.Once
+	repo := &fakeNotificationRepository{
+		enabled: true,
+		onQuery: func(calls int) {
+			if calls >= 2 {
+				notifyOnce.Do(func() { close(secondTick) })
+			}
+		},
+	}
+	sender := &fakeNotificationSender{}
+	done := runBackgroundNotifier(ctx, repo, sender, 15*time.Millisecond)
+
+	select {
+	case <-secondTick:
+	case <-time.After(time.Second):
+		t.Fatal("expected background notifier to run again using the provided interval")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("background notifier did not stop after cancellation")
+	}
+}
+
+func TestRunBackgroundNotifierDefaultsNonPositiveInterval(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	firstCheck := make(chan struct{})
+	var notifyOnce sync.Once
+	repo := &fakeNotificationRepository{
+		enabled: true,
+		onQuery: func(int) {
+			notifyOnce.Do(func() { close(firstCheck) })
+		},
+	}
+	sender := &fakeNotificationSender{}
+
+	done := runBackgroundNotifier(ctx, repo, sender, 0)
+	select {
+	case <-firstCheck:
+	case <-time.After(time.Second):
+		t.Fatal("expected initial notification check to run with non-positive interval fallback")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("background notifier did not stop after cancellation")
+	}
+}
+
+func TestIsSupportedMatchesPlatformSender(t *testing.T) {
+	want := newNotificationSender() != nil
+	if got := IsSupported(); got != want {
+		t.Fatalf("expected IsSupported() = %v, got %v", want, got)
 	}
 }

@@ -25,17 +25,29 @@
           </v-card-subtitle>
 
           <v-card-text class="pt-6">
+            <v-alert
+              v-if="!notificationsLoading && !notificationsSupported"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="mb-4"
+            >
+              Desktop payment reminders are only supported on Windows and are unavailable on this operating system.
+            </v-alert>
+
             <v-list lines="three" class="border rounded-lg">
               <v-list-item
                 prepend-icon="mdi-bell-outline"
                 title="Enable payment reminders"
-                subtitle="The preference is saved locally and applies to the next notification check."
+                :subtitle="notificationsSupported
+                  ? 'The preference is saved locally and applies to the next notification check.'
+                  : 'Desktop notifications are not supported on this operating system.'"
               >
                 <template #append>
                   <v-switch
                     :model-value="notificationsEnabled"
                     :loading="notificationsLoading || notificationsSaving"
-                    :disabled="notificationsLoading || notificationsSaving"
+                    :disabled="notificationsLoading || notificationsSaving || !notificationsSupported"
                     color="primary"
                     hide-details
                     aria-label="Enable payment reminders"
@@ -46,7 +58,7 @@
             </v-list>
 
             <div class="text-caption text-medium-emphasis mt-3">
-              Current status: {{ notificationsEnabled ? 'Enabled' : 'Disabled' }}
+              Current status: {{ !notificationsSupported ? 'Not supported on this operating system' : (notificationsEnabled ? 'Enabled' : 'Disabled') }}
             </div>
           </v-card-text>
         </v-card>
@@ -339,6 +351,7 @@ import {
   InactivateSetting,
   RestoreSetting,
   GetNotificationsEnabled,
+  GetNotificationsSupported,
   SetNotificationsEnabled,
   GetCurrencyCode,
   SetCurrencyCode,
@@ -372,6 +385,7 @@ const items = ref([]);
 const isModalOpen = ref(false);
 const categoryModalRef = ref(null);
 const notificationsEnabled = ref(false);
+const notificationsSupported = ref(true);
 const notificationsLoading = ref(false);
 const notificationsSaving = ref(false);
 const currencyCode = ref('USD');
@@ -411,7 +425,12 @@ async function loadData() {
   if (activeTab.value === 'notifications') {
     notificationsLoading.value = true;
     try {
-      notificationsEnabled.value = await GetNotificationsEnabled();
+      const [enabled, supported] = await Promise.all([
+        GetNotificationsEnabled(),
+        GetNotificationsSupported(),
+      ]);
+      notificationsEnabled.value = Boolean(enabled);
+      notificationsSupported.value = Boolean(supported);
     } catch (err) {
       console.error("Error loading notification settings:", err);
       showFeedback('Could not load the notification preference.', 'error');
@@ -496,7 +515,7 @@ function showFeedback(message, color) {
 }
 
 async function saveNotificationsEnabled(enabled) {
-  if (notificationsSaving.value) return;
+  if (notificationsSaving.value || !notificationsSupported.value) return;
 
   notificationsSaving.value = true;
   try {
