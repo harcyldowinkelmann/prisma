@@ -1,5 +1,8 @@
 import { createApp } from 'vue'
 
+// Global Styles
+import './style.css'
+
 // Vuetify
 import 'vuetify/styles'
 import '@mdi/font/css/materialdesignicons.css'
@@ -14,8 +17,17 @@ import { WaitForStartup } from '../wailsjs/go/main/App'
 const myTheme = {
   dark: false,
   colors: {
-    'background': '#004D40', // Cor de fundo principal - teal-darken-4
-  }
+    background: '#004D40', // Prisma signature deep emerald teal
+    surface: '#FFFFFF',
+    'surface-light': '#F4F8F7',
+    'surface-variant': '#E0F2F1',
+    primary: '#00796B',
+    secondary: '#004D40',
+    success: '#2E7D32',
+    warning: '#EF6C00',
+    error: '#C62828',
+    info: '#1565C0',
+  },
 }
 
 const vuetify = createVuetify({
@@ -25,10 +37,18 @@ const vuetify = createVuetify({
     defaultTheme: 'myTheme',
     themes: {
       myTheme,
-    }
+    },
   },
-  icons: { 
-    defaultSet: 'mdi', 
+  defaults: {
+    VCard: {
+      rounded: 'lg',
+    },
+    VBtn: {
+      rounded: 'lg',
+    },
+  },
+  icons: {
+    defaultSet: 'mdi',
   },
 })
 

@@ -1,23 +1,25 @@
 <template>
-  <v-container fluid class="fill-height align-start">
-    <v-row>
-      <!-- LEFT SIDEBAR -->
-      <v-col cols="12" md="3" class="border-e">
-        <v-list nav>
-          <v-list-item
-            v-for="tab in tabs"
-            :key="tab.value"
-            :value="tab.value"
-            :title="tab.title"
-            :active="activeTab === tab.value"
-            color="primary"
-            @click="activeTab = tab.value"
-          ></v-list-item>
-        </v-list>
-      </v-col>
+  <v-container fluid class="pa-4 settings-view">
+    <v-card rounded="lg" class="settings-shell">
+      <v-row no-gutters class="settings-layout">
+        <!-- LEFT SIDEBAR -->
+        <v-col cols="12" md="3" class="settings-nav-col">
+          <v-list nav density="comfortable" class="pa-3 bg-transparent">
+            <v-list-item
+              v-for="tab in tabs"
+              :key="tab.value"
+              :value="tab.value"
+              :title="tab.title"
+              :active="activeTab === tab.value"
+              color="primary"
+              rounded="lg"
+              @click="activeTab = tab.value"
+            ></v-list-item>
+          </v-list>
+        </v-col>
 
-      <!-- RIGHT CONTENT -->
-      <v-col cols="12" md="9">
+        <!-- RIGHT CONTENT -->
+        <v-col cols="12" md="9" class="pa-4 pa-md-6">
         <v-card v-if="activeTab === 'notifications'" variant="flat">
           <v-card-title>Payment Reminders</v-card-title>
           <v-card-subtitle>
@@ -281,8 +283,9 @@
             </v-table>
           </v-card-text>
         </v-card>
-      </v-col>
-    </v-row>
+        </v-col>
+      </v-row>
+    </v-card>
 
     <!-- ADD/EDIT MODAL -->
     <v-dialog v-model="isModalOpen" max-width="400px">
@@ -757,6 +760,21 @@ async function restoreItem(item) {
 </script>
 
 <style scoped>
+.settings-shell {
+  border: 1px solid rgba(0, 77, 64, 0.14);
+  box-shadow: 0 10px 26px rgba(0, 31, 26, 0.18) !important;
+  overflow: hidden;
+}
+
+.settings-layout {
+  min-height: 520px;
+}
+
+.settings-nav-col {
+  background: #f5f9f8;
+  border-right: 1px solid rgba(0, 77, 64, 0.1);
+}
+
 .archived-item {
   opacity: 0.65;
 }

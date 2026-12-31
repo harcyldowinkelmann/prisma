@@ -1,124 +1,272 @@
 <template>
   <v-app>
     <v-main class="app-main">
-      <div class="app-shell">
-        <!-- PRIMARY NAVIGATION -->
-        <v-tabs
-          v-model="activeTab"
-          bg-color="transparent"
-          align-tabs="center"
-          class="app-navigation"
-        >
-          <v-tab value="dashboard">{{ t('nav.dashboard') }}</v-tab>
-          <v-tab value="metrics">{{ t('nav.metrics') }}</v-tab>
-          <v-tab value="transactions">{{ t('nav.transactions') }}</v-tab>
-          <v-tab value="planning">{{ t('nav.planning') }}</v-tab>
-          <v-tab value="settings">{{ t('nav.settings') }}</v-tab>
-        </v-tabs>
+      <div class="app-layout">
+        <!-- LEFT SIDEBAR RAIL -->
+        <aside class="app-sidebar" aria-label="Primary navigation">
+          <div class="sidebar-brand">
+            <div class="brand-emblem" aria-hidden="true">
+              <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+                <path d="M14 3L25 22H3L14 3Z" stroke="#E0F2F1" stroke-width="2" stroke-linejoin="round" />
+                <path d="M14 3L14 22" stroke="#80CBC4" stroke-width="1.5" stroke-opacity="0.85" />
+                <path d="M14 14L25 22" stroke="#4DB6AC" stroke-width="1.4" stroke-opacity="0.7" />
+              </svg>
+            </div>
+            <div class="brand-text">
+              <div class="brand-name">Prisma</div>
+              <div class="brand-tagline">{{ t('brand.tagline') }}</div>
+            </div>
+          </div>
 
-        <!-- DYNAMIC CONTENT (Changes with the selected tab) -->
-        <v-window v-model="activeTab" class="app-content">
-          <!-- TAB 1: DASHBOARD -->
-          <v-window-item value="dashboard" class="content-window-item">
-            <Metrics
-              v-model:selected-month="selectedMonth"
-              :currency-code="currencyCode"
-              :metrics="dashboardMetrics"
-              :loading="dashboardLoading"
-              :error-message="dashboardError"
-            />
-
-            <v-container fluid class="pa-4 pt-0">
-              <!-- Header for Dashboard with Add Column Button -->
-              <div class="d-flex justify-start mb-4">
-                <v-btn color="primary" prepend-icon="mdi-plus" @click="$refs.categoryModalRef.open()">
-                  {{ t('dashboard.addColumn') }}
-                </v-btn>
-              </div>
-
-              <!-- Horizontal Scroll Container -->
-              <div
-                ref="scrollContainer"
-                class="d-flex overflow-x-auto flex-nowrap"
-                style="gap: 16px; padding-bottom: 16px;"
-                @wheel="handleScroll"
-              >
+          <!-- SIDEBAR MONTHLY SNAPSHOT -->
+          <div class="sidebar-snapshot">
+            <div class="snapshot-header">
+              <span class="snapshot-label">{{ t('sidebar.monthBalance') }}</span>
+              <span class="snapshot-month">{{ periodTitle }}</span>
+            </div>
+            <div
+              class="snapshot-balance tabular-nums"
+              :class="(dashboardMetrics.actual_balance_cents || 0) >= 0 ? 'snapshot-positive' : 'snapshot-negative'"
+            >
+              {{ formatMoney(dashboardMetrics.actual_balance_cents || 0) }}
+            </div>
+            <div class="snapshot-meter">
+              <div class="snapshot-meter-track">
                 <div
-                  v-for="(cat, index) in categories"
-                  :key="cat.uuid"
-                  draggable="true"
-                  class="dashboard-column-wrapper"
-                  :class="{ 'column-drop-target': dragOverColumnId === cat.uuid && draggedColumnId !== cat.uuid }"
-                  style="min-width: 400px; max-width: 400px;"
-                  @wheel.stop
-                  @dragstart="onColumnDragStart(cat.uuid)"
-                  @dragover.prevent="onColumnDragOver(cat.uuid)"
-                  @drop.prevent="onColumnDrop(cat.uuid)"
-                  @dragend="onColumnDragEnd"
-                >
-                  <Body
-                    :title="cat.name"
-                    :items="transactionsByCategory[cat.name] || []"
-                    :currency-code="currencyCode"
-                    :can-move-left="index > 0"
-                    :can-move-right="index < categories.length - 1"
-                    @request-add="openModal"
-                    @request-edit="openEditModal"
-                    @request-inactivate="inactivateTransaction"
-                    @request-toggle-paid="toggleTransactionPaid"
-                    @request-edit-column="$refs.categoryModalRef.open(cat)"
-                    @request-archive-column="archiveColumn(cat)"
-                    @request-move-left="moveColumn(index, -1)"
-                    @request-move-right="moveColumn(index, 1)"
-                  />
+                  class="snapshot-meter-fill"
+                  :class="{ 'snapshot-meter-over': incomeSpentPercent > 100 }"
+                  :style="{ width: `${Math.min(Math.max(incomeSpentPercent, 0), 100)}%` }"
+                ></div>
+              </div>
+              <div class="snapshot-meter-caption">
+                <span>{{ t('sidebar.incomeUsed') }}</span>
+                <span class="tabular-nums">{{ dashboardMetrics.has_received_income ? `${incomeSpentPercent.toFixed(0)}%` : '—' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- NAVIGATION ITEMS -->
+          <nav class="sidebar-nav">
+            <button
+              v-for="item in navItems"
+              :key="item.value"
+              type="button"
+              class="sidebar-nav-item"
+              :class="{ 'is-active': activeTab === item.value }"
+              @click="activeTab = item.value"
+            >
+              <v-icon :icon="item.icon" size="20" class="nav-icon"></v-icon>
+              <span class="nav-label">{{ item.title }}</span>
+            </button>
+          </nav>
+
+          <div class="sidebar-spacer"></div>
+
+          <!-- QUICK DATA ACTIONS -->
+          <div class="sidebar-footer">
+            <div class="sidebar-section-label">{{ t('sidebar.quickData') }}</div>
+            <button
+              type="button"
+              class="sidebar-action-btn"
+              :disabled="Boolean(quickActionLoading)"
+              @click="quickExportCsv"
+            >
+              <v-icon icon="mdi-file-delimited-outline" size="17"></v-icon>
+              <span>{{ t('sidebar.exportCsv') }}</span>
+            </button>
+            <button
+              type="button"
+              class="sidebar-action-btn"
+              :disabled="Boolean(quickActionLoading)"
+              @click="quickCreateBackup"
+            >
+              <v-icon icon="mdi-database-export-outline" size="17"></v-icon>
+              <span>{{ t('sidebar.saveBackup') }}</span>
+            </button>
+            <button
+              type="button"
+              class="sidebar-action-btn"
+              @click="activeTab = 'settings'"
+            >
+              <v-icon icon="mdi-database-import-outline" size="17"></v-icon>
+              <span>{{ t('sidebar.restoreBackup') }}</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE -->
+        <div class="app-workspace">
+          <!-- STICKY TOP COMMAND BAR -->
+          <header class="app-topbar">
+            <div class="topbar-heading">
+              <h1 class="topbar-title">{{ activeViewMeta.title }}</h1>
+              <p class="topbar-subtitle">{{ activeViewMeta.subtitle }}</p>
+            </div>
+
+            <div v-if="activeTab === 'dashboard'" class="topbar-month-pill">
+              <v-btn
+                icon="mdi-chevron-left"
+                variant="text"
+                size="small"
+                color="white"
+                aria-label="Previous month"
+                title="Previous month"
+                @click="changeSelectedMonth(-1)"
+              ></v-btn>
+              <span class="topbar-month-label">{{ periodTitle }}</span>
+              <v-btn
+                icon="mdi-chevron-right"
+                variant="text"
+                size="small"
+                color="white"
+                aria-label="Next month"
+                title="Next month"
+                @click="changeSelectedMonth(1)"
+              ></v-btn>
+              <v-btn
+                variant="text"
+                size="x-small"
+                color="white"
+                class="topbar-today-btn"
+                @click="goToCurrentMonth"
+              >
+                {{ t('metrics.currentMonth') }}
+              </v-btn>
+            </div>
+
+            <div class="topbar-actions">
+              <v-btn
+                v-if="activeTab === 'dashboard'"
+                variant="outlined"
+                color="white"
+                size="small"
+                prepend-icon="mdi-view-column-outline"
+                class="topbar-secondary-btn"
+                @click="$refs.categoryModalRef.open()"
+              >
+                {{ t('dashboard.addColumn') }}
+              </v-btn>
+              <v-btn
+                color="white"
+                size="small"
+                variant="elevated"
+                prepend-icon="mdi-plus"
+                class="topbar-primary-btn"
+                @click="openModal('')"
+              >
+                {{ t('transactions.newTransaction') }}
+              </v-btn>
+            </div>
+          </header>
+
+          <!-- DYNAMIC CONTENT -->
+          <v-window v-model="activeTab" class="app-content">
+            <!-- TAB 1: DASHBOARD -->
+            <v-window-item value="dashboard" class="content-window-item dashboard-window-item">
+              <div class="dashboard-canvas">
+                <Metrics
+                  v-model:selected-month="selectedMonth"
+                  :currency-code="currencyCode"
+                  :metrics="dashboardMetrics"
+                  :loading="dashboardLoading"
+                  :error-message="dashboardError"
+                  hide-header
+                />
+
+                <div class="dashboard-board-section">
+                  <div v-if="!dashboardLoading && categories.length === 0" class="dashboard-empty-state">
+                    <v-icon icon="mdi-view-column-outline" size="42" color="white" class="mb-2" style="opacity: 0.7;"></v-icon>
+                    <p class="text-body-2 mb-3">{{ t('dashboard.emptyColumns') }}</p>
+                    <v-btn color="white" variant="elevated" class="topbar-primary-btn" prepend-icon="mdi-plus" @click="$refs.categoryModalRef.open()">
+                      {{ t('dashboard.addColumn') }}
+                    </v-btn>
+                  </div>
+
+                  <!-- Horizontal Scroll Container -->
+                  <div
+                    v-else
+                    ref="scrollContainer"
+                    class="dashboard-board"
+                    @wheel="handleScroll"
+                  >
+                    <div
+                      v-for="(cat, index) in categories"
+                      :key="cat.uuid"
+                      draggable="true"
+                      class="dashboard-column-wrapper"
+                      :class="{ 'column-drop-target': dragOverColumnId === cat.uuid && draggedColumnId !== cat.uuid }"
+                      @wheel.stop
+                      @dragstart="onColumnDragStart(cat.uuid)"
+                      @dragover.prevent="onColumnDragOver(cat.uuid)"
+                      @drop.prevent="onColumnDrop(cat.uuid)"
+                      @dragend="onColumnDragEnd"
+                    >
+                      <Body
+                        :title="cat.name"
+                        :column-type="cat.type"
+                        :items="transactionsByCategory[cat.name] || []"
+                        :currency-code="currencyCode"
+                        :can-move-left="index > 0"
+                        :can-move-right="index < categories.length - 1"
+                        @request-add="openModal"
+                        @request-edit="openEditModal"
+                        @request-inactivate="inactivateTransaction"
+                        @request-toggle-paid="toggleTransactionPaid"
+                        @request-edit-column="$refs.categoryModalRef.open(cat)"
+                        @request-archive-column="archiveColumn(cat)"
+                        @request-move-left="moveColumn(index, -1)"
+                        @request-move-right="moveColumn(index, 1)"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
-            </v-container>
-          </v-window-item>
+            </v-window-item>
 
-          <!-- TAB 2: METRICS & REPORTS -->
-          <v-window-item value="metrics" class="content-window-item reports-window-item">
-            <Reports class="full-page-view" :currency-code="currencyCode" :refresh-key="metricsRefreshKey" />
-          </v-window-item>
+            <!-- TAB 2: METRICS & REPORTS -->
+            <v-window-item value="metrics" class="content-window-item reports-window-item">
+              <Reports class="full-page-view" :currency-code="currencyCode" :refresh-key="metricsRefreshKey" />
+            </v-window-item>
 
-          <!-- TAB 3: ALL TRANSACTIONS -->
-          <v-window-item value="transactions" class="content-window-item">
-            <Transactions
-              class="full-page-view"
-              :currency-code="currencyCode"
-              :refresh-key="transactionsRefreshKey"
-              @request-add="openModal"
-              @request-edit="openEditModal"
-              @request-archive="inactivateTransaction"
-              @request-restore="restoreTransaction"
-              @data-changed="loadAllData"
-            />
-          </v-window-item>
+            <!-- TAB 3: ALL TRANSACTIONS -->
+            <v-window-item value="transactions" class="content-window-item">
+              <Transactions
+                class="full-page-view"
+                :currency-code="currencyCode"
+                :refresh-key="transactionsRefreshKey"
+                @request-add="openModal"
+                @request-edit="openEditModal"
+                @request-archive="inactivateTransaction"
+                @request-restore="restoreTransaction"
+                @data-changed="loadAllData"
+              />
+            </v-window-item>
 
-          <!-- TAB 4: PLANNING -->
-          <v-window-item value="planning" class="content-window-item">
-            <Planning
-              :key="planningRestoreVersion"
-              class="full-page-view"
-              :currency-code="currencyCode"
-              :refresh-key="transactionsRefreshKey"
-              :category-refresh-key="categoryRefreshKey"
-              @data-changed="loadAllData"
-            />
-          </v-window-item>
+            <!-- TAB 4: PLANNING -->
+            <v-window-item value="planning" class="content-window-item">
+              <Planning
+                :key="planningRestoreVersion"
+                class="full-page-view"
+                :currency-code="currencyCode"
+                :refresh-key="transactionsRefreshKey"
+                :category-refresh-key="categoryRefreshKey"
+                @data-changed="loadAllData"
+              />
+            </v-window-item>
 
-          <!-- TAB 5: SETTINGS -->
-          <v-window-item value="settings" class="content-window-item">
-            <Settings
-              class="full-page-view"
-              :category-refresh-key="categoryRefreshKey"
-              @currency-changed="onCurrencyChanged"
-              @columns-changed="onColumnsChanged"
-              @settings-changed="onColumnsChanged"
-              @data-restored="onDataRestored"
-            />
-          </v-window-item>
-        </v-window>
+            <!-- TAB 5: SETTINGS -->
+            <v-window-item value="settings" class="content-window-item">
+              <Settings
+                class="full-page-view"
+                :category-refresh-key="categoryRefreshKey"
+                @currency-changed="onCurrencyChanged"
+                @columns-changed="onColumnsChanged"
+                @settings-changed="onColumnsChanged"
+                @data-restored="onDataRestored"
+              />
+            </v-window-item>
+          </v-window>
+        </div>
       </div>
 
       <TransactionModal
@@ -130,6 +278,18 @@
       ></TransactionModal>
 
       <CategoryModal ref="categoryModalRef" @saved="onColumnsChanged" />
+
+      <v-snackbar
+        v-model="quickSnackbar.show"
+        :color="quickSnackbar.color"
+        location="bottom right"
+        timeout="3500"
+      >
+        {{ quickSnackbar.text }}
+        <template #actions>
+          <v-btn variant="text" @click="quickSnackbar.show = false">{{ t('common.close') }}</v-btn>
+        </template>
+      </v-snackbar>
     </v-main>
   </v-app>
 </template>
@@ -143,11 +303,25 @@ import Settings from './components/Settings.vue';
 import Transactions from './components/Transactions.vue';
 import Reports from './components/Reports.vue';
 import Planning from './components/Planning.vue';
-import { ref, onMounted, onUnmounted, watch } from 'vue';
-import { GetTransactions, GetFinancialMetrics, SoftDeleteTransaction, RestoreTransaction, SetTransactionPaid, GetCategories, GetCurrencyCode, GetLocale, SoftDeleteCategory, ReorderCategories } from '../wailsjs/go/main/App';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import {
+  CreateBackup,
+  ExportTransactionsCSV,
+  GetCategories,
+  GetCurrencyCode,
+  GetFinancialMetrics,
+  GetLocale,
+  GetTransactions,
+  ReorderCategories,
+  RestoreTransaction,
+  SetTransactionPaid,
+  SoftDeleteCategory,
+  SoftDeleteTransaction,
+} from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
+import { formatCurrencyFromCents } from './utils/currency';
+import { formatMonthYear, setLocale, t } from './utils/i18n';
 import { getMonthRange, startOfMonth } from './utils/month';
-import { setLocale, t } from './utils/i18n';
 
 const activeTab = ref('dashboard');
 const isModalOpen = ref(false);
@@ -170,6 +344,43 @@ const transactionsByCategory = ref({});
 const scrollContainer = ref(null);
 const draggedColumnId = ref(null);
 const dragOverColumnId = ref(null);
+const quickActionLoading = ref('');
+const quickSnackbar = reactive({ show: false, text: '', color: 'success' });
+
+const navItems = computed(() => [
+  { value: 'dashboard', title: t('nav.dashboard'), icon: 'mdi-view-dashboard-outline' },
+  { value: 'metrics', title: t('nav.metrics'), icon: 'mdi-chart-areaspline' },
+  { value: 'transactions', title: t('nav.transactions'), icon: 'mdi-swap-horizontal-bold' },
+  { value: 'planning', title: t('nav.planning'), icon: 'mdi-calendar-check-outline' },
+  { value: 'settings', title: t('nav.settings'), icon: 'mdi-cog-outline' },
+]);
+
+const activeViewMeta = computed(() => {
+  const current = navItems.value.find(item => item.value === activeTab.value) || navItems.value[0];
+  return {
+    title: current.title,
+    subtitle: t(`nav.subtitle.${current.value}`),
+  };
+});
+
+const periodTitle = computed(() => formatMonthYear(selectedMonth.value));
+const incomeSpentPercent = computed(() => Number(dashboardMetrics.value.income_spent_percentage || 0));
+
+function formatMoney(valueCents) {
+  return formatCurrencyFromCents(valueCents, currencyCode.value);
+}
+
+function changeSelectedMonth(offset) {
+  selectedMonth.value = new Date(
+    selectedMonth.value.getFullYear(),
+    selectedMonth.value.getMonth() + offset,
+    1,
+  );
+}
+
+function goToCurrentMonth() {
+  selectedMonth.value = startOfMonth(new Date());
+}
 
 // Horizontal scroll hijacking
 function handleScroll(e) {
@@ -193,7 +404,7 @@ function openEditModal(item) {
 
 async function inactivateTransaction(uuid) {
   if (!confirm("Are you sure you want to archive this transaction? It will be removed from the totals.")) return;
-  
+
   try {
     await SoftDeleteTransaction(uuid);
     await loadAllData();
@@ -288,6 +499,46 @@ async function onColumnDrop(targetUuid) {
   await reorderColumns(reordered);
 }
 
+async function quickExportCsv() {
+  if (quickActionLoading.value || typeof ExportTransactionsCSV !== 'function') return;
+  quickActionLoading.value = 'csv';
+  try {
+    const path = await ExportTransactionsCSV();
+    if (path) {
+      quickSnackbar.text = `Exported to ${path}`;
+      quickSnackbar.color = 'success';
+      quickSnackbar.show = true;
+    }
+  } catch (err) {
+    console.error('Failed to export transactions:', err);
+    quickSnackbar.text = 'Could not export transactions.';
+    quickSnackbar.color = 'error';
+    quickSnackbar.show = true;
+  } finally {
+    quickActionLoading.value = '';
+  }
+}
+
+async function quickCreateBackup() {
+  if (quickActionLoading.value || typeof CreateBackup !== 'function') return;
+  quickActionLoading.value = 'backup';
+  try {
+    const path = await CreateBackup();
+    if (path) {
+      quickSnackbar.text = `Backup saved to ${path}`;
+      quickSnackbar.color = 'success';
+      quickSnackbar.show = true;
+    }
+  } catch (err) {
+    console.error('Failed to create backup:', err);
+    quickSnackbar.text = 'Could not create the backup.';
+    quickSnackbar.color = 'error';
+    quickSnackbar.show = true;
+  } finally {
+    quickActionLoading.value = '';
+  }
+}
+
 async function loadAllData() {
   metricsRefreshKey.value += 1;
   transactionsRefreshKey.value += 1;
@@ -380,7 +631,6 @@ watch(selectedMonth, loadDashboard, { flush: 'sync' });
 
 // Called when modal finishes saving successfully
 function onTransactionSaved() {
-  console.log("Transaction saved! Time to reload data...");
   loadAllData();
 }
 </script>
@@ -389,20 +639,326 @@ function onTransactionSaved() {
   .app-main {
     height: 100vh;
     overflow: hidden;
+    background: linear-gradient(155deg, #004d40 0%, #003e34 55%, #003128 100%);
   }
 
-  .app-shell {
+  .app-layout {
     display: flex;
-    flex-direction: column;
     height: 100%;
     min-height: 0;
   }
 
-  .app-navigation {
-    flex: 0 0 auto;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  /* LEFT SIDEBAR RAIL */
+  .app-sidebar {
+    width: 244px;
+    flex: 0 0 244px;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 14px 14px;
+    background: linear-gradient(180deg, #00382f 0%, #002b24 100%);
+    border-right: 1px solid rgba(224, 242, 241, 0.12);
+    color: #e0f2f1;
+    overflow-y: auto;
   }
 
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 6px 16px;
+  }
+
+  .brand-emblem {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #00897b 0%, #004d40 100%);
+    border: 1px solid rgba(178, 223, 219, 0.35);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+    flex: 0 0 auto;
+  }
+
+  .brand-name {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1.15;
+    color: #ffffff;
+  }
+
+  .brand-tagline {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(178, 223, 219, 0.8);
+    margin-top: 2px;
+  }
+
+  /* SIDEBAR SNAPSHOT WIDGET */
+  .sidebar-snapshot {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(224, 242, 241, 0.14);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 16px;
+  }
+
+  .snapshot-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .snapshot-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: rgba(224, 242, 241, 0.72);
+  }
+
+  .snapshot-month {
+    font-size: 11px;
+    color: rgba(178, 223, 219, 0.9);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .snapshot-balance {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+    margin-bottom: 10px;
+  }
+
+  .snapshot-positive {
+    color: #a7ffeb;
+  }
+
+  .snapshot-negative {
+    color: #ffab91;
+  }
+
+  .snapshot-meter-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+    margin-bottom: 6px;
+  }
+
+  .snapshot-meter-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #4db6ac 0%, #80cbc4 100%);
+    transition: width 260ms ease;
+  }
+
+  .snapshot-meter-over {
+    background: linear-gradient(90deg, #ffb74d 0%, #ef5350 100%);
+  }
+
+  .snapshot-meter-caption {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: rgba(224, 242, 241, 0.74);
+  }
+
+  /* SIDEBAR NAV */
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sidebar-nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: rgba(224, 242, 241, 0.82);
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+
+  .sidebar-nav-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  .sidebar-nav-item.is-active {
+    background: linear-gradient(90deg, rgba(0, 137, 123, 0.42) 0%, rgba(0, 137, 123, 0.14) 100%);
+    border-color: rgba(128, 203, 196, 0.35);
+    color: #ffffff;
+    font-weight: 600;
+  }
+
+  .sidebar-nav-item.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: #80cbc4;
+  }
+
+  .nav-icon {
+    opacity: 0.9;
+  }
+
+  .sidebar-spacer {
+    flex: 1 1 auto;
+  }
+
+  /* SIDEBAR FOOTER */
+  .sidebar-footer {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(224, 242, 241, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sidebar-section-label {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(224, 242, 241, 0.56);
+    padding: 0 6px 2px;
+  }
+
+  .sidebar-action-btn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(224, 242, 241, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(224, 242, 241, 0.86);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .sidebar-action-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(178, 223, 219, 0.32);
+    color: #ffffff;
+  }
+
+  .sidebar-action-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* MAIN WORKSPACE */
+  .app-workspace {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-topbar {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 14px 22px;
+    border-bottom: 1px solid rgba(224, 242, 241, 0.12);
+    background: rgba(0, 45, 37, 0.32);
+    backdrop-filter: blur(8px);
+  }
+
+  .topbar-heading {
+    min-width: 0;
+  }
+
+  .topbar-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #ffffff;
+  }
+
+  .topbar-subtitle {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: rgba(224, 242, 241, 0.78);
+  }
+
+  .topbar-month-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(224, 242, 241, 0.18);
+  }
+
+  .topbar-month-label {
+    min-width: 132px;
+    text-align: center;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #ffffff;
+    padding: 0 6px;
+  }
+
+  .topbar-today-btn {
+    border-left: 1px solid rgba(224, 242, 241, 0.2);
+    border-radius: 0 999px 999px 0 !important;
+    margin-left: 2px;
+    padding-inline: 10px !important;
+    opacity: 0.9;
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .topbar-secondary-btn {
+    border-color: rgba(224, 242, 241, 0.38) !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    font-weight: 600 !important;
+  }
+
+  .topbar-primary-btn {
+    color: #004d40 !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    font-weight: 700 !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2) !important;
+  }
+
+  /* CONTENT AREA */
   .app-content {
     flex: 1 1 auto;
     min-height: 0;
@@ -417,8 +973,63 @@ function onTransactionSaved() {
     min-height: 100%;
   }
 
+  .dashboard-window-item,
   .reports-window-item {
     height: 100%;
+  }
+
+  .dashboard-canvas {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding: 18px 22px 20px;
+    gap: 18px;
+  }
+
+  .dashboard-board-section {
+    flex: 1 1 auto;
+    min-height: 320px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dashboard-board {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 16px;
+    height: 100%;
+    min-height: 0;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+
+  .dashboard-column-wrapper {
+    flex: 1 1 340px;
+    min-width: 340px;
+    max-width: 480px;
+    height: 100%;
+    border-radius: 14px;
+    transition: outline-color 120ms ease, transform 150ms ease;
+  }
+
+  .dashboard-empty-state {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: rgba(224, 242, 241, 0.88);
+    border: 1px dashed rgba(224, 242, 241, 0.25);
+    border-radius: 16px;
+    padding: 36px;
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .column-drop-target {
+    outline: 2px dashed rgba(178, 223, 219, 0.9);
+    outline-offset: 2px;
   }
 
   .full-page-view {
@@ -431,25 +1042,40 @@ function onTransactionSaved() {
     min-height: 100%;
   }
 
-  .dashboard-column-wrapper {
-    border-radius: 6px;
-    transition: outline-color 120ms ease;
-  }
+  @media (max-width: 960px) {
+    .app-sidebar {
+      width: 72px;
+      flex: 0 0 72px;
+      padding: 14px 8px;
+      align-items: center;
+    }
 
-  .column-drop-target {
-    outline: 2px dashed rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
-  }
+    .brand-text,
+    .sidebar-snapshot,
+    .nav-label,
+    .sidebar-section-label,
+    .sidebar-action-btn span {
+      display: none;
+    }
 
-  #logo {
-    display: block;
-    width: 50%;
-    height: 50%;
-    margin: auto;
-    padding: 10% 0 0;
-    background-position: center;
-    background-repeat: no-repeat;
-    background-size: 100% 100%;
-    background-origin: content-box;
+    .sidebar-nav,
+    .sidebar-footer {
+      width: 100%;
+      align-items: center;
+    }
+
+    .sidebar-nav-item,
+    .sidebar-action-btn {
+      justify-content: center;
+      padding: 10px;
+    }
+
+    .app-topbar {
+      padding: 12px 14px;
+    }
+
+    .dashboard-canvas {
+      padding: 12px 14px 16px;
+    }
   }
 </style>

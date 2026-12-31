@@ -1,6 +1,6 @@
 <template>
   <v-container fluid class="pa-4">
-    <v-card>
+    <v-card rounded="lg">
       <v-card-title class="d-flex flex-wrap align-center ga-3 pa-4">
         <div>
           <div class="text-h6">{{ t('transactions.title') }}</div>
