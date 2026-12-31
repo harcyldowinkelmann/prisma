@@ -9,11 +9,11 @@ export namespace models {
 	    remaining_cents: number;
 	    percentage_used: number;
 	    over_budget: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new BudgetSummary(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.uuid = source["uuid"];
@@ -36,11 +36,11 @@ export namespace models {
 	    pending_expenses_cents: number;
 	    actual_balance_cents: number;
 	    expected_balance_cents: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new MonthlyCashFlow(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.month = source["month"];
@@ -68,11 +68,11 @@ export namespace models {
 	    savings_rate: number;
 	    has_income: boolean;
 	    months: MonthlyCashFlow[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CashFlowReport(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.start_date = source["start_date"];
@@ -87,8 +87,26 @@ export namespace models {
 	        this.expected_balance_cents = source["expected_balance_cents"];
 	        this.savings_rate = source["savings_rate"];
 	        this.has_income = source["has_income"];
-	        this.months = source["months"]?.map((month: any) => MonthlyCashFlow.createFrom(month));
+	        this.months = this.convertValues(source["months"], MonthlyCashFlow);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Category {
 	    uuid: string;
@@ -174,20 +192,73 @@ export namespace models {
 		    return a;
 		}
 	}
-	export class InstallmentPlan {
-	    id: string;
-	    installments: Transaction[];
-
+	export class Transaction {
+	    id: number[];
+	    description: string;
+	    amount_cents: number;
+	    date: string;
+	    category: string;
+	    subcategory: string;
+	    payment_method: string;
+	    installments: string;
+	    tags: string;
+	    is_paid: boolean;
+	    reconciled: boolean;
+	    active: boolean;
+	
 	    static createFrom(source: any = {}) {
-	        return new InstallmentPlan(source);
+	        return new Transaction(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
-	        this.installments = source["installments"]?.map((installment: any) => Transaction.createFrom(installment));
+	        this.description = source["description"];
+	        this.amount_cents = source["amount_cents"];
+	        this.date = source["date"];
+	        this.category = source["category"];
+	        this.subcategory = source["subcategory"];
+	        this.payment_method = source["payment_method"];
+	        this.installments = source["installments"];
+	        this.tags = source["tags"];
+	        this.is_paid = source["is_paid"];
+	        this.reconciled = source["reconciled"];
+	        this.active = source["active"];
 	    }
 	}
+	export class InstallmentPlan {
+	    id: string;
+	    installments: Transaction[];
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallmentPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.installments = this.convertValues(source["installments"], Transaction);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class RecurringSchedule {
 	    uuid: string;
 	    description: string;
@@ -202,11 +273,11 @@ export namespace models {
 	    is_paid: boolean;
 	    active: boolean;
 	    generate_from?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecurringSchedule(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.uuid = source["uuid"];
@@ -231,11 +302,11 @@ export namespace models {
 	    pending_amount_cents: number;
 	    transaction_count: number;
 	    percentage_of_expenses: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ReportGroup(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -273,11 +344,11 @@ export namespace models {
 	    by_subcategory: ReportGroup[];
 	    by_payment_method: ReportGroup[];
 	    by_tag: ReportGroup[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SpendingReport(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.start_date = source["start_date"];
@@ -291,7 +362,7 @@ export namespace models {
 	        this.by_payment_method = this.convertValues(source["by_payment_method"], ReportGroup);
 	        this.by_tag = this.convertValues(source["by_tag"], ReportGroup);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -317,11 +388,11 @@ export namespace models {
 	    category: string;
 	    subcategory: string;
 	    payment_method: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatementMatchCandidate(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.transaction_id = source["transaction_id"];
@@ -350,11 +421,11 @@ export namespace models {
 	    subcategory?: string;
 	    payment_method?: string;
 	    tags?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatementEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.row_number = source["row_number"];
@@ -369,135 +440,13 @@ export namespace models {
 	        this.matched_description = source["matched_description"];
 	        this.matched_reconciled = source["matched_reconciled"];
 	        this.action = source["action"];
-	        this.candidates = source["candidates"]?.map((match: any) => StatementMatchCandidate.createFrom(match));
+	        this.candidates = this.convertValues(source["candidates"], StatementMatchCandidate);
 	        this.category = source["category"];
 	        this.subcategory = source["subcategory"];
 	        this.payment_method = source["payment_method"];
 	        this.tags = source["tags"];
 	    }
-	}
-	export class StatementImportOptions {
-	    income_category: string;
-	    expense_category: string;
-	    subcategory: string;
-	    payment_method: string;
-	    tags: string;
-
-	    static createFrom(source: any = {}) {
-	        return new StatementImportOptions(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.income_category = source["income_category"];
-	        this.expense_category = source["expense_category"];
-	        this.subcategory = source["subcategory"];
-	        this.payment_method = source["payment_method"];
-	        this.tags = source["tags"];
-	    }
-	}
-	export class StatementImportResult {
-	    imported_count: number;
-	    reconciled_count: number;
-	    skipped_count: number;
-
-	    static createFrom(source: any = {}) {
-	        return new StatementImportResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.imported_count = source["imported_count"];
-	        this.reconciled_count = source["reconciled_count"];
-	        this.skipped_count = source["skipped_count"];
-	    }
-	}
-	export class StatementInspection {
-	    headers: string[];
-	    sample_rows: string[][];
-	    delimiter: string;
-	    detected_date_column: number;
-	    detected_description_column: number;
-	    detected_amount_column: number;
-	    detected_debit_column: number;
-	    detected_credit_column: number;
-	    detected_date_format: string;
-
-	    static createFrom(source: any = {}) {
-	        return new StatementInspection(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.headers = source["headers"];
-	        this.sample_rows = source["sample_rows"];
-	        this.delimiter = source["delimiter"];
-	        this.detected_date_column = source["detected_date_column"];
-	        this.detected_description_column = source["detected_description_column"];
-	        this.detected_amount_column = source["detected_amount_column"];
-	        this.detected_debit_column = source["detected_debit_column"];
-	        this.detected_credit_column = source["detected_credit_column"];
-	        this.detected_date_format = source["detected_date_format"];
-	    }
-	}
-	export class StatementParseOptions {
-	    delimiter: string;
-	    has_header: boolean;
-	    date_column: number;
-	    description_column: number;
-	    amount_mode: string;
-	    amount_column: number;
-	    debit_column: number;
-	    credit_column: number;
-	    date_format: string;
-	    decimal_separator: string;
-
-	    static createFrom(source: any = {}) {
-	        return new StatementParseOptions(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.delimiter = source["delimiter"];
-	        this.has_header = source["has_header"];
-	        this.date_column = source["date_column"];
-	        this.description_column = source["description_column"];
-	        this.amount_mode = source["amount_mode"];
-	        this.amount_column = source["amount_column"];
-	        this.debit_column = source["debit_column"];
-	        this.credit_column = source["credit_column"];
-	        this.date_format = source["date_format"];
-	        this.decimal_separator = source["decimal_separator"];
-	    }
-	}
-	export class StatementRowError {
-	    row_number: number;
-	    message: string;
-
-	    static createFrom(source: any = {}) {
-	        return new StatementRowError(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.row_number = source["row_number"];
-	        this.message = source["message"];
-	    }
-	}
-	export class StatementPreview {
-	    rows: StatementEntry[];
-	    errors: StatementRowError[];
-
-	    static createFrom(source: any = {}) {
-	        return new StatementPreview(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.rows = this.convertValues(source["rows"], StatementEntry);
-	        this.errors = this.convertValues(source["errors"], StatementRowError);
-	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -516,41 +465,149 @@ export namespace models {
 		    return a;
 		}
 	}
-
-	export class Transaction {
-	    id: number[];
-	    description: string;
-	    amount_cents: number;
-	    date: string;
-	    category: string;
+	export class StatementImportOptions {
+	    income_category: string;
+	    expense_category: string;
 	    subcategory: string;
 	    payment_method: string;
-	    installments: string;
 	    tags: string;
-	    is_paid: boolean;
-	    reconciled: boolean;
-	    active: boolean;
 	
 	    static createFrom(source: any = {}) {
-	        return new Transaction(source);
+	        return new StatementImportOptions(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.description = source["description"];
-	        this.amount_cents = source["amount_cents"];
-	        this.date = source["date"];
-	        this.category = source["category"];
+	        this.income_category = source["income_category"];
+	        this.expense_category = source["expense_category"];
 	        this.subcategory = source["subcategory"];
 	        this.payment_method = source["payment_method"];
-	        this.installments = source["installments"];
 	        this.tags = source["tags"];
-	        this.is_paid = source["is_paid"];
-	        this.reconciled = source["reconciled"];
-	        this.active = source["active"];
 	    }
 	}
+	export class StatementImportResult {
+	    imported_count: number;
+	    reconciled_count: number;
+	    skipped_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StatementImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.imported_count = source["imported_count"];
+	        this.reconciled_count = source["reconciled_count"];
+	        this.skipped_count = source["skipped_count"];
+	    }
+	}
+	export class StatementInspection {
+	    headers: string[];
+	    sample_rows: string[][];
+	    delimiter: string;
+	    detected_date_column: number;
+	    detected_description_column: number;
+	    detected_amount_column: number;
+	    detected_debit_column: number;
+	    detected_credit_column: number;
+	    detected_date_format: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StatementInspection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.headers = source["headers"];
+	        this.sample_rows = source["sample_rows"];
+	        this.delimiter = source["delimiter"];
+	        this.detected_date_column = source["detected_date_column"];
+	        this.detected_description_column = source["detected_description_column"];
+	        this.detected_amount_column = source["detected_amount_column"];
+	        this.detected_debit_column = source["detected_debit_column"];
+	        this.detected_credit_column = source["detected_credit_column"];
+	        this.detected_date_format = source["detected_date_format"];
+	    }
+	}
+	
+	export class StatementParseOptions {
+	    delimiter: string;
+	    has_header: boolean;
+	    date_column: number;
+	    description_column: number;
+	    amount_mode: string;
+	    amount_column: number;
+	    debit_column: number;
+	    credit_column: number;
+	    date_format: string;
+	    decimal_separator: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StatementParseOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.delimiter = source["delimiter"];
+	        this.has_header = source["has_header"];
+	        this.date_column = source["date_column"];
+	        this.description_column = source["description_column"];
+	        this.amount_mode = source["amount_mode"];
+	        this.amount_column = source["amount_column"];
+	        this.debit_column = source["debit_column"];
+	        this.credit_column = source["credit_column"];
+	        this.date_format = source["date_format"];
+	        this.decimal_separator = source["decimal_separator"];
+	    }
+	}
+	export class StatementRowError {
+	    row_number: number;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StatementRowError(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.row_number = source["row_number"];
+	        this.message = source["message"];
+	    }
+	}
+	export class StatementPreview {
+	    rows: StatementEntry[];
+	    errors: StatementRowError[];
+	
+	    static createFrom(source: any = {}) {
+	        return new StatementPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rows = this.convertValues(source["rows"], StatementEntry);
+	        this.errors = this.convertValues(source["errors"], StatementRowError);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class TransactionFilters {
 	    search?: string;
 	    description?: string;
@@ -567,14 +624,14 @@ export namespace models {
 	    is_paid?: boolean;
 	    reconciled?: boolean;
 	    include_archived: boolean;
-	    only_archived?: boolean;
-	    page?: number;
-	    page_size?: number;
-
+	    only_archived: boolean;
+	    page: number;
+	    page_size: number;
+	
 	    static createFrom(source: any = {}) {
 	        return new TransactionFilters(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.search = source["search"];
@@ -602,18 +659,37 @@ export namespace models {
 	    total_count: number;
 	    page: number;
 	    page_size: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TransactionPage(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.items = source["items"]?.map((item: any) => Transaction.createFrom(item));
+	        this.items = this.convertValues(source["items"], Transaction);
 	        this.total_count = source["total_count"];
 	        this.page = source["page"];
 	        this.page_size = source["page_size"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
+
