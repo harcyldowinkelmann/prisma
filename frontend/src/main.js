@@ -20,7 +20,8 @@ const myTheme = {
     background: '#004D40', // Prisma signature deep emerald teal
     surface: '#FFFFFF',
     'surface-light': '#F4F8F7',
-    'surface-variant': '#E0F2F1',
+    'surface-variant': '#00382F',
+    'on-surface-variant': '#FFFFFF',
     primary: '#00796B',
     secondary: '#004D40',
     success: '#2E7D32',
