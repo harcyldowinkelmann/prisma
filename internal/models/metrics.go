@@ -14,6 +14,8 @@ type FinancialMetrics struct {
 	ReceivedIncomeCents   int64            `json:"received_income_cents"`
 	PaidExpensesCents     int64            `json:"paid_expenses_cents"`
 	PendingExpensesCents  int64            `json:"pending_expenses_cents"`
+	ReserveAllocatedCents int64            `json:"reserve_allocated_cents"`
+	ReserveWithdrawnCents int64            `json:"reserve_withdrawn_cents"`
 	ActualBalanceCents    int64            `json:"actual_balance_cents"`
 	ExpectedBalanceCents  int64            `json:"expected_balance_cents"`
 	IncomeSpentPercentage float64          `json:"income_spent_percentage"`

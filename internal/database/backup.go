@@ -23,9 +23,12 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 		Subcategories:      []models.SettingItem{},
 		PaymentMethods:     []models.SettingItem{},
 		Tags:               []models.SettingItem{},
-		RecurringSchedules: []models.RecurringSchedule{},
-		Budgets:            []models.BackupBudget{},
-		AppSettings:        []models.BackupSetting{},
+		RecurringSchedules:  []models.RecurringSchedule{},
+		Budgets:             []models.BackupBudget{},
+		AppSettings:         []models.BackupSetting{},
+		Reserves:            []models.Reserve{},
+		ReserveMovements:    []models.ReserveMovement{},
+		ReserveClosedMonths: []models.ReserveClosedMonth{},
 	}
 	tx, err := r.db.Begin()
 	if err != nil {
@@ -37,7 +40,7 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 		SELECT uuid, description, amount_cents, date, category, subcategory,
 		       payment_method, installments, tags, is_paid, reconciled,
 		       import_fingerprint, recurrence_id, occurrence_date,
-		       installment_group, notified_at, active
+		       installment_group, notified_at, COALESCE(reserve_source, ''), active
 		FROM transactions
 		ORDER BY date, uuid;
 	`)
@@ -52,7 +55,7 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 			&transaction.PaymentMethod, &transaction.Installments, &transaction.Tags,
 			&transaction.IsPaid, &transaction.Reconciled, &transaction.ImportFingerprint,
 			&transaction.RecurrenceID, &transaction.OccurrenceDate,
-			&transaction.InstallmentGroup, &transaction.NotifiedAt, &transaction.Active,
+			&transaction.InstallmentGroup, &transaction.NotifiedAt, &transaction.ReserveSource, &transaction.Active,
 		); err != nil {
 			transactionRows.Close()
 			return backup, fmt.Errorf("error scanning transaction backup: %w", err)
@@ -140,6 +143,71 @@ func (r *Repository) BuildBackup(createdAt time.Time) (models.BackupData, error)
 		return backup, err
 	}
 
+	reserveRows, err := tx.Query(`
+		SELECT uuid, name, balance_cents, target_cents, is_default, active, created_at
+		FROM reserves ORDER BY is_default DESC, created_at ASC, uuid ASC;
+	`)
+	if err != nil {
+		return backup, fmt.Errorf("error reading reserves for backup: %w", err)
+	}
+	for reserveRows.Next() {
+		var reserve models.Reserve
+		if err := reserveRows.Scan(
+			&reserve.UUID, &reserve.Name, &reserve.BalanceCents,
+			&reserve.TargetCents, &reserve.IsDefault, &reserve.Active, &reserve.CreatedAt,
+		); err != nil {
+			reserveRows.Close()
+			return backup, fmt.Errorf("error scanning reserve backup: %w", err)
+		}
+		backup.Reserves = append(backup.Reserves, reserve)
+	}
+	if err := closeRows(reserveRows, "reserve backup"); err != nil {
+		return backup, err
+	}
+
+	movementRows, err := tx.Query(`
+		SELECT uuid, reserve_uuid, type, amount_cents, balance_after_cents,
+		       date, month, transaction_uuid, note, created_at
+		FROM reserve_movements ORDER BY created_at ASC, uuid ASC;
+	`)
+	if err != nil {
+		return backup, fmt.Errorf("error reading reserve movements for backup: %w", err)
+	}
+	for movementRows.Next() {
+		var movement models.ReserveMovement
+		if err := movementRows.Scan(
+			&movement.UUID, &movement.ReserveUUID, &movement.Type, &movement.AmountCents,
+			&movement.BalanceAfterCents, &movement.Date, &movement.Month,
+			&movement.TransactionUUID, &movement.Note, &movement.CreatedAt,
+		); err != nil {
+			movementRows.Close()
+			return backup, fmt.Errorf("error scanning reserve movement backup: %w", err)
+		}
+		backup.ReserveMovements = append(backup.ReserveMovements, movement)
+	}
+	if err := closeRows(movementRows, "reserve movement backup"); err != nil {
+		return backup, err
+	}
+
+	closedRows, err := tx.Query(`
+		SELECT month, reserve_uuid, swept_cents, closed_at
+		FROM reserve_closed_months ORDER BY month ASC;
+	`)
+	if err != nil {
+		return backup, fmt.Errorf("error reading closed months for backup: %w", err)
+	}
+	for closedRows.Next() {
+		var closed models.ReserveClosedMonth
+		if err := closedRows.Scan(&closed.Month, &closed.ReserveUUID, &closed.SweptCents, &closed.ClosedAt); err != nil {
+			closedRows.Close()
+			return backup, fmt.Errorf("error scanning closed month backup: %w", err)
+		}
+		backup.ReserveClosedMonths = append(backup.ReserveClosedMonths, closed)
+	}
+	if err := closeRows(closedRows, "closed month backup"); err != nil {
+		return backup, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return backup, fmt.Errorf("error finalizing backup snapshot: %w", err)
 	}
@@ -158,6 +226,7 @@ func (r *Repository) RestoreBackup(backup models.BackupData) error {
 	defer tx.Rollback()
 
 	for _, table := range []string{
+		"reserve_movements", "reserve_closed_months", "reserves",
 		"transactions", "budgets", "recurring_schedules", "subcategories",
 		"payment_methods", "tags", "categories", "app_settings",
 	} {
@@ -211,15 +280,44 @@ func (r *Repository) RestoreBackup(backup models.BackupData) error {
 				uuid, description, amount_cents, date, category, subcategory,
 				payment_method, installments, tags, is_paid, reconciled,
 				import_fingerprint, recurrence_id, occurrence_date,
-				installment_group, notified_at, active
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+				installment_group, notified_at, reserve_source, active
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 		`, transaction.UUID, transaction.Description, transaction.AmountCents,
 			transaction.Date, transaction.Category, transaction.Subcategory,
 			transaction.PaymentMethod, transaction.Installments, transaction.Tags,
 			transaction.IsPaid, transaction.Reconciled, transaction.ImportFingerprint,
 			transaction.RecurrenceID, transaction.OccurrenceDate,
-			transaction.InstallmentGroup, transaction.NotifiedAt, transaction.Active); err != nil {
+			transaction.InstallmentGroup, transaction.NotifiedAt, transaction.ReserveSource, transaction.Active); err != nil {
 			return fmt.Errorf("error restoring transaction %q: %w", transaction.Description, err)
+		}
+	}
+	for _, reserve := range backup.Reserves {
+		if _, err := tx.Exec(`
+			INSERT INTO reserves (uuid, name, balance_cents, target_cents, is_default, active, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?);
+		`, reserve.UUID, reserve.Name, reserve.BalanceCents, reserve.TargetCents,
+			reserve.IsDefault, reserve.Active, reserve.CreatedAt); err != nil {
+			return fmt.Errorf("error restoring reserve %q: %w", reserve.Name, err)
+		}
+	}
+	for _, movement := range backup.ReserveMovements {
+		if _, err := tx.Exec(`
+			INSERT INTO reserve_movements (
+				uuid, reserve_uuid, type, amount_cents, balance_after_cents,
+				date, month, transaction_uuid, note, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		`, movement.UUID, movement.ReserveUUID, movement.Type, movement.AmountCents,
+			movement.BalanceAfterCents, movement.Date, movement.Month,
+			movement.TransactionUUID, movement.Note, movement.CreatedAt); err != nil {
+			return fmt.Errorf("error restoring reserve movement: %w", err)
+		}
+	}
+	for _, closed := range backup.ReserveClosedMonths {
+		if _, err := tx.Exec(`
+			INSERT INTO reserve_closed_months (month, reserve_uuid, swept_cents, closed_at)
+			VALUES (?, ?, ?, ?);
+		`, closed.Month, closed.ReserveUUID, closed.SweptCents, closed.ClosedAt); err != nil {
+			return fmt.Errorf("error restoring closed month %q: %w", closed.Month, err)
 		}
 	}
 	for _, setting := range backup.AppSettings {

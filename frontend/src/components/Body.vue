@@ -139,8 +139,15 @@
                     {{ formatMoney(item?.amount_cents || 0) }}
                   </div>
                 </div>
-                <div class="tx-meta d-flex align-center ga-2">
+                <div class="tx-meta d-flex align-center flex-wrap ga-1">
                   <span>{{ formatDate(item?.date) }}</span>
+                  <span v-if="item?.reserve_source" class="tx-reserve-badge text-truncate">
+                    <v-icon icon="mdi-shield-check-outline" size="11" class="me-1"></v-icon>
+                    {{ t('reserves.fromReserveBadge', { name: reserveNameFor(item.reserve_source) }) }}
+                  </span>
+                  <span v-if="transferredAmount(item) > 0" class="tx-transferred-badge text-truncate">
+                    {{ t('reserves.transferredTag', { amount: formatMoney(transferredAmount(item)) }) }}
+                  </span>
                   <span v-if="item?.subcategory" class="tx-meta-tag text-truncate">{{ item.subcategory }}</span>
                   <span v-if="item?.installments" class="tx-meta-tag">{{ item.installments }}</span>
                 </div>
@@ -162,7 +169,17 @@
               <v-col cols="6" v-if="item?.tags"><strong>Tags:</strong> {{ item.tags }}</v-col>
             </v-row>
             <v-divider class="my-2"></v-divider>
-            <div class="d-flex justify-end ga-1">
+            <div class="d-flex flex-wrap justify-end ga-1">
+              <v-btn
+                v-if="columnType === 1 && item?.is_paid && !item?.reserve_source && remainingTransferable(item) > 0"
+                size="small"
+                variant="tonal"
+                color="primary"
+                prepend-icon="mdi-piggy-bank-outline"
+                @click.stop="onTransferToReserveClick(item)"
+              >
+                {{ t('reserves.transferToReserve') }}
+              </v-btn>
               <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-pencil-outline" @click.stop="onEditClick(item)">{{ t('common.edit') }}</v-btn>
               <v-btn size="small" variant="text" color="error" prepend-icon="mdi-archive-arrow-down-outline" @click.stop="onInactivateClick(item)">{{ t('common.archive') }}</v-btn>
             </div>
@@ -218,9 +235,17 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  reserves: {
+    type: Array,
+    default: () => [],
+  },
+  incomeTransfers: {
+    type: Object,
+    default: () => ({}),
+  },
 });
 
-const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-toggle-paid', 'request-edit-column', 'request-archive-column', 'request-move-left', 'request-move-right']);
+const emit = defineEmits(['request-add', 'request-edit', 'request-inactivate', 'request-toggle-paid', 'request-transfer-reserve', 'request-edit-column', 'request-archive-column', 'request-move-left', 'request-move-right']);
 
 const safeItems = computed(() => {
   if (!props.items || !Array.isArray(props.items)) return [];
@@ -255,6 +280,25 @@ function onInactivateClick(item) {
 
 function onTogglePaidClick(item) {
   if (item && item.id) emit('request-toggle-paid', item)
+}
+
+function onTransferToReserveClick(item) {
+  if (item && item.id) emit('request-transfer-reserve', item)
+}
+
+function reserveNameFor(reserveUuid) {
+  const found = (props.reserves || []).find(r => r.uuid === reserveUuid);
+  return found?.name || 'Emergency Fund';
+}
+
+function transferredAmount(item) {
+  if (!item?.id) return 0;
+  return Number(props.incomeTransfers?.[item.id] || 0);
+}
+
+function remainingTransferable(item) {
+  if (!item?.id) return 0;
+  return Math.max(0, Number(item.amount_cents || 0) - transferredAmount(item));
 }
 
 const totalValue = computed(() => {
@@ -424,6 +468,28 @@ function formatDate(isoDate) {
   border-radius: 999px;
   font-size: 10.5px;
   max-width: 110px;
+}
+
+.tx-reserve-badge {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(0, 121, 107, 0.14);
+  color: #004d40;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  max-width: 160px;
+}
+
+.tx-transferred-badge {
+  background: rgba(21, 101, 192, 0.11);
+  color: #0d47a1;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  max-width: 140px;
 }
 
 .column-footer {

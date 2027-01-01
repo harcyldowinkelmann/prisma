@@ -18,6 +18,7 @@ type Transaction struct {
 	Tags          string    `json:"tags"`
 	IsPaid        bool      `json:"is_paid"`
 	Reconciled    bool      `json:"reconciled"`
+	ReserveSource string    `json:"reserve_source"`
 	Active        bool      `json:"active"`
 }
 

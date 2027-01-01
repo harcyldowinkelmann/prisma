@@ -1,7 +1,7 @@
 package models
 
 // BackupFormatVersion is the current portable Prisma backup schema.
-const BackupFormatVersion = 2
+const BackupFormatVersion = 3
 
 // BackupTransaction preserves a transaction and its internal provenance fields.
 type BackupTransaction struct {
@@ -21,6 +21,7 @@ type BackupTransaction struct {
 	OccurrenceDate    string `json:"occurrence_date"`
 	InstallmentGroup  string `json:"installment_group"`
 	NotifiedAt        string `json:"notified_at"`
+	ReserveSource     string `json:"reserve_source"`
 	Active            bool   `json:"active"`
 }
 
@@ -48,6 +49,9 @@ type BackupData struct {
 	PaymentMethods     []SettingItem       `json:"payment_methods"`
 	Tags               []SettingItem       `json:"tags"`
 	RecurringSchedules []RecurringSchedule `json:"recurring_schedules"`
-	Budgets            []BackupBudget      `json:"budgets"`
-	AppSettings        []BackupSetting     `json:"app_settings"`
+	Budgets             []BackupBudget       `json:"budgets"`
+	AppSettings         []BackupSetting      `json:"app_settings"`
+	Reserves            []Reserve            `json:"reserves"`
+	ReserveMovements    []ReserveMovement    `json:"reserve_movements"`
+	ReserveClosedMonths []ReserveClosedMonth `json:"reserve_closed_months"`
 }

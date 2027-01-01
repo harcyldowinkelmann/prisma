@@ -45,6 +45,26 @@
             </div>
           </div>
 
+          <!-- SIDEBAR RESERVES SNAPSHOT -->
+          <button
+            type="button"
+            class="sidebar-reserve-card"
+            @click="openReservesSection"
+          >
+            <div class="snapshot-header">
+              <span class="snapshot-label d-flex align-center ga-1">
+                <v-icon icon="mdi-shield-check-outline" size="13" color="#80CBC4"></v-icon>
+                {{ t('sidebar.reserves') }}
+              </span>
+              <span v-if="reserveOverview.runway_months > 0" class="reserve-runway-pill tabular-nums">
+                {{ t('sidebar.runwayShort', { months: Number(reserveOverview.runway_months).toFixed(1) }) }}
+              </span>
+            </div>
+            <div class="reserve-sidebar-value tabular-nums">
+              {{ formatMoney(reserveOverview.total_balance_cents || 0) }}
+            </div>
+          </button>
+
           <!-- NAVIGATION ITEMS -->
           <nav class="sidebar-nav">
             <button
@@ -168,6 +188,7 @@
                   v-model:selected-month="selectedMonth"
                   :currency-code="currencyCode"
                   :metrics="dashboardMetrics"
+                  :total-reserves-cents="reserveOverview.total_balance_cents || 0"
                   :loading="dashboardLoading"
                   :error-message="dashboardError"
                   hide-header
@@ -208,10 +229,13 @@
                         :currency-code="currencyCode"
                         :can-move-left="index > 0"
                         :can-move-right="index < categories.length - 1"
+                        :reserves="reserveOverview.reserves || []"
+                        :income-transfers="reserveOverview.income_transfers_by_tx || {}"
                         @request-add="openModal"
                         @request-edit="openEditModal"
                         @request-inactivate="inactivateTransaction"
                         @request-toggle-paid="toggleTransactionPaid"
+                        @request-transfer-reserve="openTransferReserveModal"
                         @request-edit-column="$refs.categoryModalRef.open(cat)"
                         @request-archive-column="archiveColumn(cat)"
                         @request-move-left="moveColumn(index, -1)"
@@ -250,6 +274,7 @@
                 :currency-code="currencyCode"
                 :refresh-key="transactionsRefreshKey"
                 :category-refresh-key="categoryRefreshKey"
+                :section-request="planningSectionRequest"
                 @data-changed="loadAllData"
               />
             </v-window-item>
@@ -278,6 +303,54 @@
       ></TransactionModal>
 
       <CategoryModal ref="categoryModalRef" @saved="onColumnsChanged" />
+
+      <!-- TRANSFER INCOME TO RESERVE DIALOG -->
+      <v-dialog v-model="transferDialog.open" max-width="460px">
+        <v-card>
+          <v-card-title>{{ t('reserves.transferTitle') }}</v-card-title>
+          <v-card-text>
+            <div v-if="transferDialog.item" class="mb-3">
+              <div class="text-subtitle-2 font-weight-bold">{{ transferDialog.item.description }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ t('reserves.transferRemaining', { amount: formatMoney(transferDialogRemainingCents) }) }}
+              </div>
+            </div>
+            <v-select
+              v-model="transferDialog.reserveUuid"
+              :items="reserveOverview.reserves"
+              item-title="name"
+              item-value="uuid"
+              label="Destination Reserve"
+              variant="outlined"
+              class="mb-2"
+            ></v-select>
+            <v-text-field
+              v-model="transferDialog.amount"
+              :prefix="currencySymbol"
+              label="Amount"
+              type="number"
+              min="0.01"
+              step="0.01"
+              variant="outlined"
+              autofocus
+              class="mb-2"
+            ></v-text-field>
+            <v-text-field
+              v-model="transferDialog.note"
+              :label="t('reserves.noteOptional')"
+              variant="outlined"
+              hide-details
+            ></v-text-field>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer></v-spacer>
+            <v-btn variant="text" @click="transferDialog.open = false">{{ t('common.cancel') }}</v-btn>
+            <v-btn color="primary" variant="elevated" :loading="transferDialog.saving" @click="submitTransferToReserve">
+              {{ t('reserves.transferToReserve') }}
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
 
       <v-snackbar
         v-model="quickSnackbar.show"
@@ -311,15 +384,17 @@ import {
   GetCurrencyCode,
   GetFinancialMetrics,
   GetLocale,
+  GetReserveOverview,
   GetTransactions,
   ReorderCategories,
   RestoreTransaction,
   SetTransactionPaid,
   SoftDeleteCategory,
   SoftDeleteTransaction,
+  TransferIncomeToReserve,
 } from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
-import { formatCurrencyFromCents } from './utils/currency';
+import { centsToDecimalString, formatCurrencyFromCents, getCurrencySymbol } from './utils/currency';
 import { formatMonthYear, setLocale, t } from './utils/i18n';
 import { getMonthRange, startOfMonth } from './utils/month';
 
@@ -346,6 +421,81 @@ const draggedColumnId = ref(null);
 const dragOverColumnId = ref(null);
 const quickActionLoading = ref('');
 const quickSnackbar = reactive({ show: false, text: '', color: 'success' });
+const planningSectionRequest = ref(null);
+const reserveOverview = ref({
+  reserves: [],
+  total_balance_cents: 0,
+  average_monthly_expense_cents: 0,
+  runway_months: 0,
+  income_transfers_by_tx: {},
+});
+const transferDialog = reactive({
+  open: false,
+  item: null,
+  reserveUuid: '',
+  amount: '',
+  note: '',
+  saving: false,
+});
+const currencySymbol = computed(() => getCurrencySymbol(currencyCode.value));
+const transferDialogRemainingCents = computed(() => {
+  const item = transferDialog.item;
+  if (!item?.id) return 0;
+  const already = Number(reserveOverview.value.income_transfers_by_tx?.[item.id] || 0);
+  return Math.max(0, Number(item.amount_cents || 0) - already);
+});
+
+function showQuickFeedback(text, color = 'success') {
+  quickSnackbar.text = text;
+  quickSnackbar.color = color;
+  quickSnackbar.show = true;
+}
+
+function openReservesSection() {
+  activeTab.value = 'planning';
+  planningSectionRequest.value = { section: 'reserves', ts: Date.now() };
+}
+
+function openTransferReserveModal(item) {
+  if (!item?.id) return;
+  const reserves = reserveOverview.value.reserves || [];
+  const defaultReserve = reserves.find(r => r.is_default) || reserves[0];
+  transferDialog.item = item;
+  transferDialog.reserveUuid = defaultReserve?.uuid || '';
+  const balanceRemaining = Math.max(0, Number(dashboardMetrics.value.actual_balance_cents || 0));
+  const itemRemaining = Math.max(0, Number(item.amount_cents || 0) - Number(reserveOverview.value.income_transfers_by_tx?.[item.id] || 0));
+  const suggested = balanceRemaining > 0 ? Math.min(balanceRemaining, itemRemaining) : itemRemaining;
+  transferDialog.amount = suggested > 0 ? centsToDecimalString(suggested) : '';
+  transferDialog.note = '';
+  transferDialog.open = true;
+}
+
+async function submitTransferToReserve() {
+  if (transferDialog.saving || !transferDialog.item?.id || typeof TransferIncomeToReserve !== 'function') return;
+  transferDialog.saving = true;
+  try {
+    const movement = await TransferIncomeToReserve(
+      transferDialog.item.id,
+      transferDialog.reserveUuid,
+      String(transferDialog.amount ?? '').trim(),
+      transferDialog.note || '',
+    );
+    transferDialog.open = false;
+    await loadAllData();
+    showQuickFeedback(
+      t('reserves.transferSuccess', {
+        amount: formatMoney(movement?.amount_cents || 0),
+        name: movement?.reserve_name || 'Emergency Fund',
+      }),
+      'success',
+    );
+  } catch (err) {
+    console.error('Failed to transfer income to reserve:', err);
+    showQuickFeedback(String(err || 'Could not transfer to reserve.'), 'error');
+  } finally {
+    transferDialog.saving = false;
+  }
+}
 
 const navItems = computed(() => [
   { value: 'dashboard', title: t('nav.dashboard'), icon: 'mdi-view-dashboard-outline' },
@@ -542,7 +692,23 @@ async function quickCreateBackup() {
 async function loadAllData() {
   metricsRefreshKey.value += 1;
   transactionsRefreshKey.value += 1;
-  await loadDashboard();
+  await Promise.all([loadDashboard(), loadReserves()]);
+}
+
+async function loadReserves() {
+  if (typeof GetReserveOverview !== 'function') return;
+  try {
+    const data = await GetReserveOverview();
+    reserveOverview.value = {
+      reserves: data?.reserves || [],
+      total_balance_cents: data?.total_balance_cents || 0,
+      average_monthly_expense_cents: data?.average_monthly_expense_cents || 0,
+      runway_months: data?.runway_months || 0,
+      income_transfers_by_tx: data?.income_transfers_by_tx || {},
+    };
+  } catch (err) {
+    console.error('Failed to load reserve overview:', err);
+  }
 }
 
 async function loadDashboard() {
@@ -778,6 +944,40 @@ function onTransactionSaved(savedInfo) {
     font-weight: 700;
     line-height: 1.25;
     margin-bottom: 10px;
+  }
+
+  .sidebar-reserve-card {
+    width: 100%;
+    text-align: left;
+    background: rgba(128, 203, 196, 0.09);
+    border: 1px solid rgba(178, 223, 219, 0.22);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+    color: inherit;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .sidebar-reserve-card:hover {
+    background: rgba(128, 203, 196, 0.16);
+    border-color: rgba(178, 223, 219, 0.42);
+  }
+
+  .reserve-sidebar-value {
+    font-size: 17px;
+    font-weight: 700;
+    color: #e0f2f1;
+    margin-top: 2px;
+  }
+
+  .reserve-runway-pill {
+    font-size: 10px;
+    font-weight: 700;
+    color: #00382f;
+    background: #80cbc4;
+    padding: 1px 6px;
+    border-radius: 999px;
   }
 
   .snapshot-positive {
@@ -1097,6 +1297,7 @@ function onTransactionSaved(savedInfo) {
 
     .brand-text,
     .sidebar-snapshot,
+    .sidebar-reserve-card,
     .nav-label,
     .sidebar-section-label,
     .sidebar-action-btn span {

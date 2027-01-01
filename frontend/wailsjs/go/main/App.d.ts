@@ -8,7 +8,11 @@ export function AddRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:st
 
 export function AddSetting(arg1:string,arg2:string):Promise<void>;
 
+export function AdjustReserveBalance(arg1:string,arg2:string,arg3:string):Promise<models.ReserveMovement>;
+
 export function ArchiveRemainingInstallments(arg1:string):Promise<number>;
+
+export function ArchiveReserve(arg1:string):Promise<void>;
 
 export function BulkRestoreTransactions(arg1:Array<string>):Promise<number>;
 
@@ -21,6 +25,8 @@ export function BulkSoftDeleteTransactions(arg1:Array<string>):Promise<number>;
 export function CopyBudgetsFromPreviousMonth(arg1:string):Promise<number>;
 
 export function CreateBackup():Promise<string>;
+
+export function CreateReserve(arg1:string,arg2:string,arg3:string):Promise<models.Reserve>;
 
 export function DeleteBudget(arg1:string,arg2:string):Promise<void>;
 
@@ -50,6 +56,8 @@ export function GetNotificationsSupported():Promise<boolean>;
 
 export function GetRecurringSchedules():Promise<Array<models.RecurringSchedule>>;
 
+export function GetReserveOverview():Promise<models.ReserveOverview>;
+
 export function GetSettings(arg1:string):Promise<Array<models.SettingItem>>;
 
 export function GetSpendingReport(arg1:string,arg2:string):Promise<models.SpendingReport>;
@@ -74,6 +82,8 @@ export function PreviewStatementCSV(arg1:string,arg2:models.StatementParseOption
 
 export function ReactivateRecurringSchedule(arg1:string):Promise<void>;
 
+export function ReconcileClosedMonthsNow():Promise<Array<models.ReserveMonthReconciliation>>;
+
 export function ReorderCategories(arg1:Array<string>):Promise<void>;
 
 export function RestoreBackup():Promise<string>;
@@ -96,6 +106,8 @@ export function SetLocale(arg1:string):Promise<void>;
 
 export function SetNotificationsEnabled(arg1:boolean):Promise<void>;
 
+export function SetReserveAutoSweep(arg1:boolean,arg2:string):Promise<void>;
+
 export function SetTransactionPaid(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetTransactionReconciled(arg1:string,arg2:boolean):Promise<void>;
@@ -106,6 +118,8 @@ export function SoftDeleteTransaction(arg1:string):Promise<string>;
 
 export function StopRecurringSchedule(arg1:string):Promise<void>;
 
+export function TransferIncomeToReserve(arg1:string,arg2:string,arg3:string,arg4:string):Promise<models.ReserveMovement>;
+
 export function UpdateCategory(arg1:string,arg2:string,arg3:number):Promise<void>;
 
 export function UpdateFutureInstallment(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string):Promise<void>;
@@ -114,8 +128,12 @@ export function UpdateFutureInstallments(arg1:string,arg2:string,arg3:string,arg
 
 export function UpdateRecurringSchedule(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:string,arg10:string,arg11:boolean):Promise<void>;
 
+export function UpdateReserve(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function UpdateSetting(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function UpdateTransaction(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string,arg9:string,arg10:boolean):Promise<string>;
 
 export function WaitForStartup():Promise<boolean>;
+
+export function WithdrawFromReserve(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<models.Transaction>;

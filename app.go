@@ -62,6 +62,9 @@ func (a *App) startup(ctx context.Context, openRepository func() (*database.Repo
 	} else {
 		lastGeneratedThrough = throughDate
 	}
+	if _, err := a.db.ReconcileClosedMonths(time.Now()); err != nil {
+		fmt.Printf("ERROR RECONCILING CLOSED MONTHS FOR RESERVES: %v\n", err)
+	}
 
 	backgroundCtx, cancel := context.WithCancel(ctx)
 	a.backgroundCancel = cancel
@@ -739,4 +742,96 @@ func (a *App) ReorderCategories(orderedUUIDs []string) error {
 		}
 	}
 	return a.db.ReorderCategories(orderedUUIDs)
+}
+
+// --- RESERVES / EMERGENCY FUND BRIDGE ---
+
+func parseNonNegativeAmountToCents(amount string) (int64, error) {
+	amount = strings.TrimSpace(amount)
+	if amount == "" || amount == "0" || amount == "0.0" || amount == "0.00" {
+		return 0, nil
+	}
+	return parseAmountToCents(amount)
+}
+
+func (a *App) GetReserveOverview() (models.ReserveOverview, error) {
+	return a.db.GetReserveOverview()
+}
+
+func (a *App) CreateReserve(name string, initialBalance string, target string) (models.Reserve, error) {
+	initialCents, err := parseNonNegativeAmountToCents(initialBalance)
+	if err != nil {
+		return models.Reserve{}, fmt.Errorf("initial balance: %w", err)
+	}
+	targetCents, err := parseNonNegativeAmountToCents(target)
+	if err != nil {
+		return models.Reserve{}, fmt.Errorf("target amount: %w", err)
+	}
+	return a.db.CreateReserve(name, initialCents, targetCents, time.Now())
+}
+
+func (a *App) UpdateReserve(reserveUUID string, name string, target string) error {
+	if _, err := uuid.Parse(reserveUUID); err != nil {
+		return fmt.Errorf("invalid reserve UUID: %w", err)
+	}
+	targetCents, err := parseNonNegativeAmountToCents(target)
+	if err != nil {
+		return fmt.Errorf("target amount: %w", err)
+	}
+	return a.db.UpdateReserve(reserveUUID, name, targetCents)
+}
+
+func (a *App) ArchiveReserve(reserveUUID string) error {
+	if _, err := uuid.Parse(reserveUUID); err != nil {
+		return fmt.Errorf("invalid reserve UUID: %w", err)
+	}
+	return a.db.ArchiveReserve(reserveUUID)
+}
+
+func (a *App) AdjustReserveBalance(reserveUUID string, newBalance string, note string) (models.ReserveMovement, error) {
+	if _, err := uuid.Parse(reserveUUID); err != nil {
+		return models.ReserveMovement{}, fmt.Errorf("invalid reserve UUID: %w", err)
+	}
+	balanceCents, err := parseNonNegativeAmountToCents(newBalance)
+	if err != nil {
+		return models.ReserveMovement{}, fmt.Errorf("balance: %w", err)
+	}
+	return a.db.AdjustReserveBalance(reserveUUID, balanceCents, note, time.Now())
+}
+
+func (a *App) TransferIncomeToReserve(transactionUUID string, reserveUUID string, amount string, note string) (models.ReserveMovement, error) {
+	if _, err := uuid.Parse(transactionUUID); err != nil {
+		return models.ReserveMovement{}, fmt.Errorf("invalid transaction UUID: %w", err)
+	}
+	if strings.TrimSpace(reserveUUID) != "" {
+		if _, err := uuid.Parse(reserveUUID); err != nil {
+			return models.ReserveMovement{}, fmt.Errorf("invalid reserve UUID: %w", err)
+		}
+	}
+	amountCents, err := parseAmountToCents(amount)
+	if err != nil {
+		return models.ReserveMovement{}, err
+	}
+	return a.db.TransferIncomeToReserve(transactionUUID, reserveUUID, amountCents, note, time.Now())
+}
+
+func (a *App) WithdrawFromReserve(reserveUUID string, amount string, date string, categoryName string, description string, note string) (models.Transaction, error) {
+	if strings.TrimSpace(reserveUUID) != "" {
+		if _, err := uuid.Parse(reserveUUID); err != nil {
+			return models.Transaction{}, fmt.Errorf("invalid reserve UUID: %w", err)
+		}
+	}
+	amountCents, err := parseAmountToCents(amount)
+	if err != nil {
+		return models.Transaction{}, err
+	}
+	return a.db.WithdrawFromReserve(reserveUUID, amountCents, date, categoryName, description, note, time.Now())
+}
+
+func (a *App) SetReserveAutoSweep(enabled bool, fromMonth string) error {
+	return a.db.SetReserveAutoSweep(enabled, fromMonth)
+}
+
+func (a *App) ReconcileClosedMonthsNow() ([]models.ReserveMonthReconciliation, error) {
+	return a.db.ReconcileClosedMonths(time.Now())
 }

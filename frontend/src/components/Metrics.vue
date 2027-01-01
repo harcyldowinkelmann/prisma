@@ -92,6 +92,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  totalReservesCents: {
+    type: Number,
+    default: 0,
+  },
 });
 
 const emit = defineEmits(['update:selectedMonth']);
@@ -129,7 +133,9 @@ const metricCards = computed(() => {
       key: 'actual-balance',
       title: t('metrics.actualBalance'),
       value: formatMoney(metrics.value.actual_balance_cents),
-      hint: t('metrics.actualBalanceHint'),
+      hint: Number(metrics.value.reserve_allocated_cents || 0) > 0
+        ? t('metrics.actualBalanceAfterReserve', { amount: formatMoney(metrics.value.reserve_allocated_cents) })
+        : t('metrics.actualBalanceHint'),
       icon: 'mdi-wallet-outline',
       accent: actualPositive ? '#00796B' : '#C62828',
       softBg: actualPositive ? 'rgba(0, 121, 107, 0.11)' : 'rgba(198, 40, 40, 0.1)',
@@ -149,7 +155,9 @@ const metricCards = computed(() => {
       key: 'expected-balance',
       title: t('metrics.expectedBalance'),
       value: formatMoney(metrics.value.expected_balance_cents),
-      hint: t('metrics.expectedBalanceHint'),
+      hint: !expectedPositive && props.totalReservesCents >= Math.abs(metrics.value.expected_balance_cents)
+        ? t('metrics.expectedCoveredByReserve')
+        : t('metrics.expectedBalanceHint'),
       icon: 'mdi-scale-balance',
       accent: expectedPositive ? '#1565C0' : '#C62828',
       softBg: expectedPositive ? 'rgba(21, 101, 192, 0.1)' : 'rgba(198, 40, 40, 0.1)',

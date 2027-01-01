@@ -12,6 +12,7 @@
         <v-tab value="budgets">{{ t('planning.budgetsTab') }}</v-tab>
         <v-tab value="recurring">{{ t('planning.recurringTab') }}</v-tab>
         <v-tab value="installments">{{ t('planning.installmentsTab') }}</v-tab>
+        <v-tab value="reserves">{{ t('planning.reservesTab') }}</v-tab>
       </v-tabs>
       <v-divider></v-divider>
 
@@ -312,6 +313,14 @@
         <v-window-item value="installments">
           <InstallmentPlans :currency-code="currencyCode" :refresh-key="refreshKey" @data-changed="emit('data-changed')" />
         </v-window-item>
+        <v-window-item value="reserves">
+          <Reserves
+            :currency-code="currencyCode"
+            :refresh-key="refreshKey"
+            :categories="categories"
+            @data-changed="emit('data-changed')"
+          />
+        </v-window-item>
       </v-window>
     </v-card>
   </v-container>
@@ -320,6 +329,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import InstallmentPlans from './InstallmentPlans.vue';
+import Reserves from './Reserves.vue';
 import {
   AddRecurringSchedule,
   CopyBudgetsFromPreviousMonth,
@@ -341,10 +351,16 @@ const props = defineProps({
   currencyCode: { type: String, default: 'USD' },
   refreshKey: { type: Number, default: 0 },
   categoryRefreshKey: { type: Number, default: 0 },
+  sectionRequest: { type: Object, default: null },
 });
 const emit = defineEmits(['data-changed']);
 
 const activeSection = ref('budgets');
+watch(() => props.sectionRequest, request => {
+  if (request?.section) {
+    activeSection.value = request.section;
+  }
+});
 const selectedBudgetMonth = ref(startOfMonth(new Date()));
 const generationThroughDate = ref(endOfCurrentMonth());
 const categories = ref([]);

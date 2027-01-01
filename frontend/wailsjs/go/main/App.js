@@ -14,8 +14,16 @@ export function AddSetting(arg1, arg2) {
   return window['go']['main']['App']['AddSetting'](arg1, arg2);
 }
 
+export function AdjustReserveBalance(arg1, arg2, arg3) {
+  return window['go']['main']['App']['AdjustReserveBalance'](arg1, arg2, arg3);
+}
+
 export function ArchiveRemainingInstallments(arg1) {
   return window['go']['main']['App']['ArchiveRemainingInstallments'](arg1);
+}
+
+export function ArchiveReserve(arg1) {
+  return window['go']['main']['App']['ArchiveReserve'](arg1);
 }
 
 export function BulkRestoreTransactions(arg1) {
@@ -40,6 +48,10 @@ export function CopyBudgetsFromPreviousMonth(arg1) {
 
 export function CreateBackup() {
   return window['go']['main']['App']['CreateBackup']();
+}
+
+export function CreateReserve(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateReserve'](arg1, arg2, arg3);
 }
 
 export function DeleteBudget(arg1, arg2) {
@@ -98,6 +110,10 @@ export function GetRecurringSchedules() {
   return window['go']['main']['App']['GetRecurringSchedules']();
 }
 
+export function GetReserveOverview() {
+  return window['go']['main']['App']['GetReserveOverview']();
+}
+
 export function GetSettings(arg1) {
   return window['go']['main']['App']['GetSettings'](arg1);
 }
@@ -146,6 +162,10 @@ export function ReactivateRecurringSchedule(arg1) {
   return window['go']['main']['App']['ReactivateRecurringSchedule'](arg1);
 }
 
+export function ReconcileClosedMonthsNow() {
+  return window['go']['main']['App']['ReconcileClosedMonthsNow']();
+}
+
 export function ReorderCategories(arg1) {
   return window['go']['main']['App']['ReorderCategories'](arg1);
 }
@@ -190,6 +210,10 @@ export function SetNotificationsEnabled(arg1) {
   return window['go']['main']['App']['SetNotificationsEnabled'](arg1);
 }
 
+export function SetReserveAutoSweep(arg1, arg2) {
+  return window['go']['main']['App']['SetReserveAutoSweep'](arg1, arg2);
+}
+
 export function SetTransactionPaid(arg1, arg2) {
   return window['go']['main']['App']['SetTransactionPaid'](arg1, arg2);
 }
@@ -210,6 +234,10 @@ export function StopRecurringSchedule(arg1) {
   return window['go']['main']['App']['StopRecurringSchedule'](arg1);
 }
 
+export function TransferIncomeToReserve(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['TransferIncomeToReserve'](arg1, arg2, arg3, arg4);
+}
+
 export function UpdateCategory(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateCategory'](arg1, arg2, arg3);
 }
@@ -226,6 +254,10 @@ export function UpdateRecurringSchedule(arg1, arg2, arg3, arg4, arg5, arg6, arg7
   return window['go']['main']['App']['UpdateRecurringSchedule'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
 }
 
+export function UpdateReserve(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UpdateReserve'](arg1, arg2, arg3);
+}
+
 export function UpdateSetting(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateSetting'](arg1, arg2, arg3);
 }
@@ -236,4 +268,8 @@ export function UpdateTransaction(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8
 
 export function WaitForStartup() {
   return window['go']['main']['App']['WaitForStartup']();
+}
+
+export function WithdrawFromReserve(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['WithdrawFromReserve'](arg1, arg2, arg3, arg4, arg5, arg6);
 }

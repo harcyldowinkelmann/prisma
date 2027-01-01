@@ -14,6 +14,7 @@ await import('./settings-tests.js');
 await import('./reports-tests.js');
 await import('./transactions-tests.js');
 await import('./i18n-tests.js');
+await import('./reserves-tests.js');
 
 assert.equal(centsToDecimalString(1), '0.01');
 assert.equal(centsToDecimalString(10), '0.10');

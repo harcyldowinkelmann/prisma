@@ -273,7 +273,18 @@
               ></v-checkbox-btn>
             </td>
             <td>
-              <div class="font-weight-medium">{{ transaction.description }}</div>
+              <div class="d-flex align-center ga-2">
+                <span class="font-weight-medium">{{ transaction.description }}</span>
+                <v-chip
+                  v-if="transaction.reserve_source"
+                  size="x-small"
+                  color="primary"
+                  variant="tonal"
+                  prepend-icon="mdi-shield-check-outline"
+                >
+                  From Reserve
+                </v-chip>
+              </div>
               <div class="text-caption text-medium-emphasis transaction-details">
                 {{ getTransactionDetails(transaction) }}
               </div>

@@ -242,6 +242,27 @@ func completeTestBackup(createdAt time.Time) models.BackupData {
 			{Key: currencyCodeSettingKey, Value: "BRL"},
 			{Key: notificationsEnabledSettingKey, Value: "false"},
 		},
+		Reserves: []models.Reserve{
+			{
+				UUID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Name: "Emergency Fund",
+				BalanceCents: 500000, TargetCents: 1200000, IsDefault: true, Active: true,
+				CreatedAt: "2026-08-01T00:00:00Z",
+			},
+		},
+		ReserveMovements: []models.ReserveMovement{
+			{
+				UUID: "ffffffff-ffff-4fff-8fff-ffffffffffff", ReserveUUID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+				Type: "adjustment", AmountCents: 500000, BalanceAfterCents: 500000,
+				Date: "2026-08-01", Month: "2026-08", Note: "Initial Emergency Fund",
+				CreatedAt: "2026-08-01T00:00:00Z",
+			},
+		},
+		ReserveClosedMonths: []models.ReserveClosedMonth{
+			{
+				Month: "2026-07", ReserveUUID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+				SweptCents: 25000, ClosedAt: "2026-08-01T00:00:00Z",
+			},
+		},
 	}
 }
 

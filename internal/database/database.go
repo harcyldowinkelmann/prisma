@@ -21,7 +21,7 @@ type Repository struct {
 }
 
 const transactionColumns = `uuid, description, amount_cents, date, category, subcategory,
-	payment_method, installments, tags, is_paid, reconciled, active`
+	payment_method, installments, tags, is_paid, reconciled, reserve_source, active`
 
 const (
 	notificationsEnabledSettingKey = "notifications_enabled"
@@ -61,6 +61,7 @@ var transactionColumnMigrations = []columnMigration{
 	{name: "occurrence_date", definition: "TEXT NOT NULL DEFAULT ''"},
 	{name: "installment_group", definition: "TEXT NOT NULL DEFAULT ''"},
 	{name: "notified_at", definition: "TEXT DEFAULT ''"},
+	{name: "reserve_source", definition: "TEXT NOT NULL DEFAULT ''"},
 }
 
 // getDatabasePath returns a safe location for the Prisma database.
@@ -232,6 +233,10 @@ func (r *Repository) initTables() error {
 		return fmt.Errorf("error seeding currency settings: %w", err)
 	}
 
+	if err := r.initReserveTables(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -300,8 +305,31 @@ func (r *Repository) GetFinancialMetrics(startDate string, endDate string) (mode
 		return metrics, fmt.Errorf("error iterating financial metrics: %w", err)
 	}
 
-	metrics.ActualBalanceCents = metrics.ReceivedIncomeCents - metrics.PaidExpensesCents
-	metrics.ExpectedBalanceCents = expectedIncomeCents - expectedExpensesCents
+	if err := r.db.QueryRow(`
+		SELECT COALESCE(SUM(amount_cents), 0)
+		FROM reserve_movements
+		WHERE type IN ('income_transfer', 'month_close', 'month_close_adjustment')
+		  AND date BETWEEN ? AND ?;
+	`, startDate, endDate).Scan(&metrics.ReserveAllocatedCents); err != nil {
+		return metrics, fmt.Errorf("error calculating reserve allocations: %w", err)
+	}
+
+	if err := r.db.QueryRow(`
+		SELECT COALESCE(SUM(t.amount_cents), 0)
+		FROM transactions t
+		INNER JOIN categories c ON c.name = t.category
+		WHERE t.active = 1
+		  AND t.is_paid = 1
+		  AND c.active = 1
+		  AND c.type = 1
+		  AND COALESCE(t.reserve_source, '') != ''
+		  AND t.date BETWEEN ? AND ?;
+	`, startDate, endDate).Scan(&metrics.ReserveWithdrawnCents); err != nil {
+		return metrics, fmt.Errorf("error calculating reserve withdrawals: %w", err)
+	}
+
+	metrics.ActualBalanceCents = metrics.ReceivedIncomeCents - metrics.PaidExpensesCents - metrics.ReserveAllocatedCents
+	metrics.ExpectedBalanceCents = expectedIncomeCents - expectedExpensesCents - metrics.ReserveAllocatedCents
 	metrics.HasReceivedIncome = metrics.ReceivedIncomeCents > 0
 	if metrics.HasReceivedIncome {
 		metrics.IncomeSpentPercentage = float64(metrics.PaidExpensesCents) / float64(metrics.ReceivedIncomeCents) * 100
@@ -349,8 +377,9 @@ func (r *Repository) getTransactionReport(startDate string, endDate string, cate
 		INNER JOIN categories c ON c.name = t.category
 		WHERE t.active = 1
 		  AND c.type = ?
+		  AND (? = -1 OR COALESCE(t.reserve_source, '') = '')
 		  AND t.date BETWEEN ? AND ?;
-	`, categoryType, startDate, endDate)
+	`, categoryType, categoryType, startDate, endDate)
 	if err != nil {
 		return report, fmt.Errorf("error calculating transaction report: %w", err)
 	}
@@ -798,14 +827,28 @@ func (r *Repository) SaveTransaction(t models.Transaction) error {
 	if err := validateAmountCents(t.AmountCents); err != nil {
 		return err
 	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting transaction insert: %w", err)
+	}
+	defer tx.Rollback()
+
 	query := `
-		INSERT INTO transactions (uuid, description, amount_cents, date, category, subcategory, payment_method, installments, tags, is_paid, reconciled, active)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO transactions (uuid, description, amount_cents, date, category, subcategory, payment_method, installments, tags, is_paid, reconciled, reserve_source, active)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
-	_, err := r.db.Exec(query, t.UUID, t.Description, t.AmountCents, t.Date, t.Category, t.Subcategory, t.PaymentMethod, t.Installments, t.Tags, t.IsPaid, t.Reconciled, t.Active)
+	_, err = tx.Exec(query, t.UUID, t.Description, t.AmountCents, t.Date, t.Category, t.Subcategory, t.PaymentMethod, t.Installments, t.Tags, t.IsPaid, t.Reconciled, t.ReserveSource, t.Active)
 	if err != nil {
 		return fmt.Errorf("error inserting transaction: %w", err)
+	}
+
+	if _, err := reconcileClosedMonthTx(tx, monthFromDate(t.Date), t.Description, time.Now()); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error committing transaction insert: %w", err)
 	}
 
 	return nil
@@ -816,6 +859,35 @@ func (r *Repository) UpdateTransaction(t models.Transaction) error {
 	if err := validateAmountCents(t.AmountCents); err != nil {
 		return err
 	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting transaction update: %w", err)
+	}
+	defer tx.Rollback()
+
+	var oldAmount int64
+	var oldDate, reserveSource string
+	err = tx.QueryRow(
+		"SELECT amount_cents, date, COALESCE(reserve_source, '') FROM transactions WHERE uuid = ? AND active = 1;",
+		t.UUID,
+	).Scan(&oldAmount, &oldDate, &reserveSource)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no active transaction found with UUID: %s", t.UUID)
+	}
+	if err != nil {
+		return fmt.Errorf("error loading transaction for update: %w", err)
+	}
+
+	if reserveSource != "" && oldAmount != t.AmountCents {
+		deltaReserve := oldAmount - t.AmountCents
+		if err := adjustReserveForWithdrawalMutationTx(
+			tx, reserveSource, deltaReserve, t.Date, t.UUID.String(),
+			fmt.Sprintf("Edited withdrawal: %s", t.Description), time.Now(),
+		); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		UPDATE transactions
 		SET description = :description,
@@ -837,7 +909,7 @@ func (r *Repository) UpdateTransaction(t models.Transaction) error {
 		WHERE uuid = :uuid AND active = 1;
 	`
 
-	result, err := r.db.Exec(
+	result, err := tx.Exec(
 		query,
 		sql.Named("description", t.Description),
 		sql.Named("amount_cents", t.AmountCents),
@@ -861,7 +933,20 @@ func (r *Repository) UpdateTransaction(t models.Transaction) error {
 	if rowsAffected == 0 {
 		return fmt.Errorf("no active transaction found with UUID: %s", t.UUID)
 	}
-	return nil
+
+	now := time.Now()
+	oldMonth := monthFromDate(oldDate)
+	newMonth := monthFromDate(t.Date)
+	if _, err := reconcileClosedMonthTx(tx, oldMonth, t.Description, now); err != nil {
+		return err
+	}
+	if newMonth != oldMonth {
+		if _, err := reconcileClosedMonthTx(tx, newMonth, t.Description, now); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func validateAmountCents(amountCents int64) error {
@@ -875,57 +960,111 @@ func validateAmountCents(amountCents int64) error {
 }
 
 // Executes a "soft delete" by updating the 'active' field to 0 (false)
-func (r *Repository) SoftDeleteTransaction(uuid string) error {
-	query := `
-		UPDATE transactions
-		SET active = 0
-		WHERE uuid = ?;
-	`
-
-	// Execute SQL, passing UUID as argument.
-	res, err := r.db.Exec(query, uuid)
+func (r *Repository) SoftDeleteTransaction(id string) error {
+	tx, err := r.db.Begin()
 	if err != nil {
+		return fmt.Errorf("error starting soft delete: %w", err)
+	}
+	defer tx.Rollback()
+
+	var amountCents int64
+	var date, desc, reserveSource string
+	var active bool
+	err = tx.QueryRow(
+		"SELECT amount_cents, date, description, COALESCE(reserve_source, ''), active FROM transactions WHERE uuid = ?;",
+		id,
+	).Scan(&amountCents, &date, &desc, &reserveSource, &active)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no transaction found with the provided UUID: %s", id)
+	}
+	if err != nil {
+		return fmt.Errorf("error inspecting transaction for archive: %w", err)
+	}
+
+	if _, err := tx.Exec("UPDATE transactions SET active = 0 WHERE uuid = ?;", id); err != nil {
 		return fmt.Errorf("error executing soft delete: %w", err)
 	}
 
-	// Verifying if any record was affected, confirming SoftDelete
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error verifying affected rows: %w", err)
+	now := time.Now()
+	if active && reserveSource != "" {
+		if err := adjustReserveForWithdrawalMutationTx(
+			tx, reserveSource, amountCents, date, id,
+			fmt.Sprintf("Archived withdrawal: %s", desc), now,
+		); err != nil {
+			return err
+		}
+	}
+	if active {
+		if _, err := reconcileClosedMonthTx(tx, monthFromDate(date), fmt.Sprintf("Archived %s", desc), now); err != nil {
+			return err
+		}
 	}
 
-	if rowsAffected == 0 {
-		return fmt.Errorf("no transaction found with the provided UUID: %s", uuid)
-	}
-
-	return nil
+	return tx.Commit()
 }
 
 // RestoreTransaction makes an archived transaction active again.
-func (r *Repository) RestoreTransaction(uuid string) error {
-	result, err := r.db.Exec(
-		"UPDATE transactions SET active = 1, notified_at = '' WHERE uuid = ? AND active = 0;",
-		uuid,
-	)
+func (r *Repository) RestoreTransaction(id string) error {
+	tx, err := r.db.Begin()
 	if err != nil {
+		return fmt.Errorf("error starting transaction restore: %w", err)
+	}
+	defer tx.Rollback()
+
+	var amountCents int64
+	var date, desc, reserveSource string
+	err = tx.QueryRow(
+		"SELECT amount_cents, date, description, COALESCE(reserve_source, '') FROM transactions WHERE uuid = ? AND active = 0;",
+		id,
+	).Scan(&amountCents, &date, &desc, &reserveSource)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no archived transaction found with UUID: %s", id)
+	}
+	if err != nil {
+		return fmt.Errorf("error loading archived transaction: %w", err)
+	}
+
+	now := time.Now()
+	if reserveSource != "" {
+		if err := adjustReserveForWithdrawalMutationTx(
+			tx, reserveSource, -amountCents, date, id,
+			fmt.Sprintf("Restored withdrawal: %s", desc), now,
+		); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec("UPDATE transactions SET active = 1, notified_at = '' WHERE uuid = ? AND active = 0;", id); err != nil {
 		return fmt.Errorf("error restoring transaction: %w", err)
 	}
 
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error verifying restored transaction: %w", err)
+	if _, err := reconcileClosedMonthTx(tx, monthFromDate(date), fmt.Sprintf("Restored %s", desc), now); err != nil {
+		return err
 	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("no archived transaction found with UUID: %s", uuid)
-	}
-	return nil
+
+	return tx.Commit()
 }
 
 // SetTransactionPaid updates the payment state of an active transaction.
 // Marking a transaction as pending clears its reconciliation state because
 // an unpaid transaction cannot remain reconciled with a bank statement.
 func (r *Repository) SetTransactionPaid(transactionUUID string, isPaid bool) error {
-	result, err := r.db.Exec(
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting payment state update: %w", err)
+	}
+	defer tx.Rollback()
+
+	var date, desc string
+	err = tx.QueryRow("SELECT date, description FROM transactions WHERE uuid = ? AND active = 1;", transactionUUID).Scan(&date, &desc)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no active transaction found with UUID: %s", transactionUUID)
+	}
+	if err != nil {
+		return fmt.Errorf("error loading transaction: %w", err)
+	}
+
+	if _, err := tx.Exec(
 		`UPDATE transactions
 		 SET is_paid = ?,
 		     reconciled = CASE WHEN ? = 0 THEN 0 ELSE reconciled END,
@@ -934,23 +1073,35 @@ func (r *Repository) SetTransactionPaid(transactionUUID string, isPaid bool) err
 		isPaid,
 		isPaid,
 		transactionUUID,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("error updating payment state: %w", err)
 	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error verifying payment state: %w", err)
+
+	if _, err := reconcileClosedMonthTx(tx, monthFromDate(date), desc, time.Now()); err != nil {
+		return err
 	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("no active transaction found with UUID: %s", transactionUUID)
-	}
-	return nil
+
+	return tx.Commit()
 }
 
 // SetTransactionReconciled updates the statement reconciliation state.
 func (r *Repository) SetTransactionReconciled(transactionUUID string, reconciled bool) error {
-	result, err := r.db.Exec(
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("error starting reconciliation state update: %w", err)
+	}
+	defer tx.Rollback()
+
+	var date, desc string
+	err = tx.QueryRow("SELECT date, description FROM transactions WHERE uuid = ? AND active = 1;", transactionUUID).Scan(&date, &desc)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("no active transaction found with UUID: %s", transactionUUID)
+	}
+	if err != nil {
+		return fmt.Errorf("error loading transaction: %w", err)
+	}
+
+	if _, err := tx.Exec(
 		`UPDATE transactions
 		 SET reconciled = ?,
 		     is_paid = CASE WHEN ? = 1 THEN 1 ELSE is_paid END,
@@ -960,18 +1111,15 @@ func (r *Repository) SetTransactionReconciled(transactionUUID string, reconciled
 		reconciled,
 		reconciled,
 		transactionUUID,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("error updating reconciliation state: %w", err)
 	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error verifying reconciliation state: %w", err)
+
+	if _, err := reconcileClosedMonthTx(tx, monthFromDate(date), desc, time.Now()); err != nil {
+		return err
 	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("no active transaction found with UUID: %s", transactionUUID)
-	}
-	return nil
+
+	return tx.Commit()
 }
 
 // BulkSetTransactionsPaid updates the payment state for multiple active transactions atomically.
@@ -1007,11 +1155,56 @@ func (r *Repository) BulkSoftDeleteTransactions(transactionUUIDs []string) (int,
 	if len(transactionUUIDs) == 0 {
 		return 0, fmt.Errorf("select at least one transaction")
 	}
-	return r.runBulkTransactionUpdate(transactionUUIDs, `
-		UPDATE transactions
-		SET active = 0
-		WHERE uuid = ? AND active = 1;
-	`, func(id string) []any { return []any{id} })
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("error starting bulk archive: %w", err)
+	}
+	defer tx.Rollback()
+
+	seen := make(map[string]bool, len(transactionUUIDs))
+	affectedMonths := make(map[string]bool)
+	now := time.Now()
+	updated := 0
+	for _, id := range transactionUUIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		var amountCents int64
+		var txDate, desc, reserveSource string
+		err := tx.QueryRow(
+			"SELECT amount_cents, date, description, COALESCE(reserve_source, '') FROM transactions WHERE uuid = ? AND active = 1;",
+			id,
+		).Scan(&amountCents, &txDate, &desc, &reserveSource)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("error inspecting transaction %s: %w", id, err)
+		}
+		if _, err := tx.Exec("UPDATE transactions SET active = 0 WHERE uuid = ? AND active = 1;", id); err != nil {
+			return 0, fmt.Errorf("error archiving transaction %s: %w", id, err)
+		}
+		if reserveSource != "" {
+			if err := adjustReserveForWithdrawalMutationTx(
+				tx, reserveSource, amountCents, txDate, id,
+				fmt.Sprintf("Archived withdrawal: %s", desc), now,
+			); err != nil {
+				return 0, err
+			}
+		}
+		affectedMonths[monthFromDate(txDate)] = true
+		updated++
+	}
+	for month := range affectedMonths {
+		if _, err := reconcileClosedMonthTx(tx, month, "Bulk archive", now); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("error committing bulk archive: %w", err)
+	}
+	return updated, nil
 }
 
 // BulkRestoreTransactions restores multiple archived transactions atomically.
@@ -1019,11 +1212,56 @@ func (r *Repository) BulkRestoreTransactions(transactionUUIDs []string) (int, er
 	if len(transactionUUIDs) == 0 {
 		return 0, fmt.Errorf("select at least one transaction")
 	}
-	return r.runBulkTransactionUpdate(transactionUUIDs, `
-		UPDATE transactions
-		SET active = 1, notified_at = ''
-		WHERE uuid = ? AND active = 0;
-	`, func(id string) []any { return []any{id} })
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("error starting bulk restore: %w", err)
+	}
+	defer tx.Rollback()
+
+	seen := make(map[string]bool, len(transactionUUIDs))
+	affectedMonths := make(map[string]bool)
+	now := time.Now()
+	updated := 0
+	for _, id := range transactionUUIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		var amountCents int64
+		var txDate, desc, reserveSource string
+		err := tx.QueryRow(
+			"SELECT amount_cents, date, description, COALESCE(reserve_source, '') FROM transactions WHERE uuid = ? AND active = 0;",
+			id,
+		).Scan(&amountCents, &txDate, &desc, &reserveSource)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("error inspecting archived transaction %s: %w", id, err)
+		}
+		if reserveSource != "" {
+			if err := adjustReserveForWithdrawalMutationTx(
+				tx, reserveSource, -amountCents, txDate, id,
+				fmt.Sprintf("Restored withdrawal: %s", desc), now,
+			); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.Exec("UPDATE transactions SET active = 1, notified_at = '' WHERE uuid = ? AND active = 0;", id); err != nil {
+			return 0, fmt.Errorf("error restoring transaction %s: %w", id, err)
+		}
+		affectedMonths[monthFromDate(txDate)] = true
+		updated++
+	}
+	for month := range affectedMonths {
+		if _, err := reconcileClosedMonthTx(tx, month, "Bulk restore", now); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("error committing bulk restore: %w", err)
+	}
+	return updated, nil
 }
 
 func (r *Repository) runBulkTransactionUpdate(transactionUUIDs []string, query string, argsFor func(string) []any) (int, error) {
@@ -1040,12 +1278,15 @@ func (r *Repository) runBulkTransactionUpdate(transactionUUIDs []string, query s
 	defer stmt.Close()
 
 	seen := make(map[string]bool, len(transactionUUIDs))
+	affectedMonths := make(map[string]bool)
 	updated := 0
 	for _, id := range transactionUUIDs {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
+		var txDate string
+		_ = tx.QueryRow("SELECT date FROM transactions WHERE uuid = ?;", id).Scan(&txDate)
 		res, err := stmt.Exec(argsFor(id)...)
 		if err != nil {
 			return 0, fmt.Errorf("error updating transaction %s: %w", id, err)
@@ -1054,7 +1295,16 @@ func (r *Repository) runBulkTransactionUpdate(transactionUUIDs []string, query s
 		if err != nil {
 			return 0, fmt.Errorf("error verifying bulk update: %w", err)
 		}
+		if rowsAffected > 0 && txDate != "" {
+			affectedMonths[monthFromDate(txDate)] = true
+		}
 		updated += int(rowsAffected)
+	}
+	now := time.Now()
+	for month := range affectedMonths {
+		if _, err := reconcileClosedMonthTx(tx, month, "Bulk transaction update", now); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("error committing bulk transaction update: %w", err)
@@ -1478,7 +1728,7 @@ func (r *Repository) GetTransactionByID(uuid string) (models.Transaction, error)
 func scanTransaction(row interface{ Scan(...any) error }, extraFields ...any) (models.Transaction, error) {
 	var t models.Transaction
 	fields := []any{&t.UUID, &t.Description, &t.AmountCents, &t.Date, &t.Category, &t.Subcategory,
-		&t.PaymentMethod, &t.Installments, &t.Tags, &t.IsPaid, &t.Reconciled, &t.Active}
+		&t.PaymentMethod, &t.Installments, &t.Tags, &t.IsPaid, &t.Reconciled, &t.ReserveSource, &t.Active}
 	err := row.Scan(append(fields, extraFields...)...)
 	return t, err
 }
@@ -1508,7 +1758,7 @@ func (r *Repository) scanTransactions(rows *sql.Rows) ([]models.Transaction, err
 func (r *Repository) GetPendingNotifications(todayDate string) ([]models.Transaction, error) {
 	query := `
 		SELECT t.uuid, t.description, t.amount_cents, t.date, t.category, t.subcategory,
-		       t.payment_method, t.installments, t.tags, t.is_paid, t.reconciled, t.active
+		       t.payment_method, t.installments, t.tags, t.is_paid, t.reconciled, t.reserve_source, t.active
 		FROM transactions t
 		INNER JOIN categories c ON c.name = t.category
 		WHERE t.active = 1

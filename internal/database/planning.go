@@ -42,6 +42,7 @@ func (r *Repository) SaveInstallmentTransactions(transaction models.Transaction,
 		groupID = uuid.New().String()
 	}
 
+	affectedMonths := make(map[string]bool)
 	for index := 0; index < installmentCount; index++ {
 		amountCents := baseAmount
 		if int64(index) < remainder {
@@ -62,6 +63,13 @@ func (r *Repository) SaveInstallmentTransactions(transaction models.Transaction,
 			transaction.Category, transaction.Subcategory, transaction.PaymentMethod,
 			installments, transaction.Tags, transaction.IsPaid, groupID); err != nil {
 			return fmt.Errorf("error saving installment %d of %d: %w", index+1, installmentCount, err)
+		}
+		affectedMonths[monthFromDate(installmentDate)] = true
+	}
+	now := time.Now()
+	for month := range affectedMonths {
+		if _, err := reconcileClosedMonthTx(tx, month, transaction.Description, now); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
