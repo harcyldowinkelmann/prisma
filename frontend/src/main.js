@@ -18,7 +18,9 @@ const myTheme = {
   dark: false,
   colors: {
     background: '#004D40', // Prisma signature deep emerald teal
+    'on-background': '#1C312D', // Ensures Vuetify .text-medium-emphasis stays dark & legible inside white cards
     surface: '#FFFFFF',
+    'on-surface': '#1C312D',
     'surface-light': '#F4F8F7',
     'surface-variant': '#00382F',
     'on-surface-variant': '#FFFFFF',

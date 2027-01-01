@@ -97,7 +97,7 @@
 
     <v-divider></v-divider>
 
-    <v-card-text class="column-body pa-0 flex-grow-1 overflow-y-auto">
+    <v-card-text class="column-body pa-2 flex-grow-1 overflow-y-auto">
       <div v-if="!visibleItems.length" class="column-empty">
         <div class="column-empty-icon">
           <v-icon :icon="columnType === 1 ? 'mdi-cash-plus' : 'mdi-receipt-text-outline'" size="24" color="primary"></v-icon>
@@ -335,7 +335,42 @@ function formatDate(isoDate) {
 
 .column-body {
   min-height: 180px;
-  background: #ffffff;
+  background: #f3f7f6;
+  padding: 6px !important;
+}
+
+.custom-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:deep(.tx-panel) {
+  background: #ffffff !important;
+  border-radius: 10px !important;
+  border: 1px solid rgba(0, 77, 64, 0.15);
+  box-shadow: 0 2px 6px rgba(0, 45, 37, 0.08);
+  overflow: hidden;
+  margin-top: 0 !important;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+:deep(.tx-panel:hover) {
+  border-color: rgba(0, 121, 107, 0.34);
+  box-shadow: 0 4px 12px rgba(0, 45, 37, 0.12);
+}
+
+:deep(.tx-panel.v-expansion-panel--active) {
+  border-color: rgba(0, 121, 107, 0.42);
+  box-shadow: 0 6px 16px rgba(0, 45, 37, 0.14);
+}
+
+:deep(.tx-panel::after) {
+  display: none !important;
+}
+
+:deep(.tx-panel .v-expansion-panel__shadow) {
+  box-shadow: none !important;
 }
 
 .column-empty {
@@ -414,6 +449,10 @@ function formatDate(isoDate) {
   font-size: 16px;
   font-weight: 800;
   color: #004d40;
+}
+
+:deep(.v-expansion-panel-text__wrapper) {
+  padding: 4px 12px 10px !important;
 }
 
 :deep(.v-expansion-panel-title__icon) {

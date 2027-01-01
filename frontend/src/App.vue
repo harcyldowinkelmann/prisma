@@ -629,9 +629,54 @@ onUnmounted(() => unsubscribeFromRecurringGeneration?.());
 
 watch(selectedMonth, loadDashboard, { flush: 'sync' });
 
+function parseSavedMonth(dateText) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateText || '').trim());
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, 1);
+}
+
 // Called when modal finishes saving successfully
-function onTransactionSaved() {
+function onTransactionSaved(savedInfo) {
   loadAllData();
+  if (!savedInfo) return;
+
+  const savedMonthDate = parseSavedMonth(savedInfo.date);
+  const savedPeriod = savedMonthDate ? formatMonthYear(savedMonthDate) : '';
+  const currentMonth = selectedMonth.value;
+  const isDifferentMonth = Boolean(
+    savedMonthDate
+    && activeTab.value === 'dashboard'
+    && (savedMonthDate.getFullYear() !== currentMonth.getFullYear()
+      || savedMonthDate.getMonth() !== currentMonth.getMonth())
+  );
+
+  if (savedInfo.isEditing) {
+    showQuickFeedback(
+      isDifferentMonth
+        ? t('transaction.updatedInPeriod', { period: savedPeriod })
+        : t('transaction.updated'),
+      'success',
+    );
+    return;
+  }
+
+  if (savedInfo.installmentCount > 1) {
+    showQuickFeedback(
+      t('transaction.savedInstallments', {
+        count: savedInfo.installmentCount,
+        period: savedPeriod || formatMonthYear(currentMonth),
+      }),
+      'success',
+    );
+    return;
+  }
+
+  showQuickFeedback(
+    isDifferentMonth
+      ? t('transaction.savedInPeriod', { period: savedPeriod })
+      : t('transaction.saved'),
+    'success',
+  );
 }
 </script>
 

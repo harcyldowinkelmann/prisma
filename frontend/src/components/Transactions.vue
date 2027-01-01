@@ -41,6 +41,28 @@
             ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="2">
+            <v-text-field
+              v-model="startDate"
+              :label="t('common.from')"
+              type="date"
+              variant="outlined"
+              density="compact"
+              clearable
+              hide-details
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="2">
+            <v-text-field
+              v-model="endDate"
+              :label="t('common.to')"
+              type="date"
+              variant="outlined"
+              density="compact"
+              clearable
+              hide-details
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="2">
             <v-select
               v-model="selectedCategory"
               :items="categoryOptions"
@@ -48,18 +70,6 @@
               variant="outlined"
               density="compact"
               clearable
-              hide-details
-            ></v-select>
-          </v-col>
-          <v-col cols="12" sm="6" md="2">
-            <v-select
-              v-model="selectedReconciliation"
-              :items="reconciliationOptions"
-              item-title="title"
-              item-value="value"
-              :label="t('transactions.reconciliation')"
-              variant="outlined"
-              density="compact"
               hide-details
             ></v-select>
           </v-col>
@@ -74,26 +84,6 @@
               density="compact"
               hide-details
             ></v-select>
-          </v-col>
-          <v-col cols="12" sm="6" md="1">
-            <v-text-field
-              v-model="startDate"
-              :label="t('common.from')"
-              type="date"
-              variant="outlined"
-              density="compact"
-              hide-details
-            ></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="1">
-            <v-text-field
-              v-model="endDate"
-              :label="t('common.to')"
-              type="date"
-              variant="outlined"
-              density="compact"
-              hide-details
-            ></v-text-field>
           </v-col>
         </v-row>
 
@@ -131,6 +121,18 @@
               hide-details
             ></v-select>
           </v-col>
+          <v-col cols="12" sm="6" md="2">
+            <v-select
+              v-model="selectedReconciliation"
+              :items="reconciliationOptions"
+              item-title="title"
+              item-value="value"
+              :label="t('transactions.reconciliation')"
+              variant="outlined"
+              density="compact"
+              hide-details
+            ></v-select>
+          </v-col>
           <v-col cols="6" sm="4" md="2">
             <v-text-field
               v-model="minAmount"
@@ -159,7 +161,10 @@
               hide-details
             ></v-text-field>
           </v-col>
-          <v-col cols="12" sm="4" md="2">
+        </v-row>
+
+        <div class="d-flex flex-wrap align-center justify-end ga-3 mt-3">
+          <div style="width: 150px;">
             <v-select
               v-model="pageSize"
               :items="pageSizeOptions"
@@ -170,10 +175,7 @@
               density="compact"
               hide-details
             ></v-select>
-          </v-col>
-        </v-row>
-
-        <div class="d-flex justify-end mt-3">
+          </div>
           <v-btn
             prepend-icon="mdi-filter-off"
             variant="text"

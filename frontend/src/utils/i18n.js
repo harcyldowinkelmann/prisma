@@ -131,6 +131,13 @@ const messages = {
     'common.from': 'From',
     'common.to': 'To',
 
+    // Transaction save feedback
+    'transaction.saved': 'Transaction saved.',
+    'transaction.savedInPeriod': 'Transaction saved in {period}.',
+    'transaction.savedInstallments': '{count} installments saved starting in {period}.',
+    'transaction.updated': 'Transaction updated.',
+    'transaction.updatedInPeriod': 'Transaction updated in {period}.',
+
     // All Transactions
     'transactions.title': 'All Transactions',
     'transactions.importStatement': 'Import Statement',
@@ -260,6 +267,13 @@ const messages = {
     'common.clear': 'Limpar',
     'common.from': 'De',
     'common.to': 'Até',
+
+    // Transaction save feedback
+    'transaction.saved': 'Transação salva.',
+    'transaction.savedInPeriod': 'Transação salva em {period}.',
+    'transaction.savedInstallments': '{count} parcelas salvas a partir de {period}.',
+    'transaction.updated': 'Transação atualizada.',
+    'transaction.updatedInPeriod': 'Transação atualizada em {period}.',
 
     // All Transactions
     'transactions.title': 'Todas as Transações',

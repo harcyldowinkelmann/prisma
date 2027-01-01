@@ -353,7 +353,13 @@ async function save() {
       );
     }
 
-    emit('saved');
+    emit('saved', {
+      date: form.date,
+      description: form.description.trim(),
+      isEditing: isEditing.value,
+      installmentCount: isEditing.value ? 1 : Number(form.installmentCount),
+      isPaid: form.isPaid,
+    });
     close();
   } catch (error) {
     console.error('Error saving transaction:', error);
